@@ -865,10 +865,30 @@ async function createServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        hmr: false,
+        ws: false,
       },
       appType: 'spa',
     });
+
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result) {
+          next();
+          return;
+        }
+        const noopTransport = '({ connect: async () => {}, disconnect: async () => {}, send: () => {} })';
+        const patchedCode = result.code.replace(
+          /createWebSocketModuleRunnerTransport\(\{[\s\S]*?pingInterval:\s*hmrTimeout\s*\}\)/g,
+          noopTransport
+        );
+        res.status(200).set({ 'Content-Type': 'application/javascript; charset=utf-8' }).end(patchedCode);
+      } catch (e) {
+        next(e);
+      }
+    });
+
     app.use(vite.middlewares);
 
     app.use('/{*splat}', async (req, res, next) => {
