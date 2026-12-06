@@ -1,11 +1,82 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Full-bleed solid background for Android adaptive maskable icon -->
-  <rect width="512" height="512" fill="#0F172A"/>
-  <!-- Centered inside 72% safe zone (approx 72px margin on all sides) -->
-  <g transform="translate(76, 76) scale(0.703125)">
-    <path d="M96 244 L256 112 L416 244" fill="none" stroke="#EA580C" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M144 236 V396 H368 V236" fill="none" stroke="#F8FAFC" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="206" y="294" width="100" height="48" rx="6" fill="#EA580C"/>
-    <line x1="256" y1="294" x2="256" y2="342" stroke="#0F172A" stroke-width="6"/>
+  <defs>
+    <radialGradient id="sbm-bg" cx="35%" cy="28%" r="80%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="60%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#080D1A"/>
+    </radialGradient>
+    <linearGradient id="sbm-orange" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="50%" stop-color="#EA580C"/>
+      <stop offset="100%" stop-color="#C2410C"/>
+    </linearGradient>
+    <linearGradient id="sbm-orange-warm" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FDBA74"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="sbm-steel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E2E8F0"/>
+    </linearGradient>
+    <linearGradient id="sbm-stone" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed solid slate backdrop for Android Adaptive / iOS -->
+  <rect width="512" height="512" fill="url(#sbm-bg)"/>
+
+  <!-- Subtle blueprint grid across full canvas -->
+  <g stroke="#334155" stroke-width="2" stroke-opacity="0.28">
+    <line x1="128" y1="0" x2="128" y2="512"/>
+    <line x1="256" y1="0" x2="256" y2="512"/>
+    <line x1="384" y1="0" x2="384" y2="512"/>
+    <line x1="0" y1="128" x2="512" y2="128"/>
+    <line x1="0" y1="256" x2="512" y2="256"/>
+    <line x1="0" y1="384" x2="512" y2="384"/>
+  </g>
+
+  <!-- Emblem centered inside 68% Android adaptive safe zone -->
+  <g transform="translate(82, 82) scale(0.68)">
+    <!-- 1. Gable Roof Truss -->
+    <path
+      d="M90 232 L256 96 L422 232 L398 262 L256 146 L114 262 Z"
+      fill="url(#sbm-orange)"
+    />
+    <path
+      d="M90 232 L256 96 L422 232 L414 242 L256 112 L98 242 Z"
+      fill="url(#sbm-orange-warm)"
+      opacity="0.45"
+    />
+
+    <!-- 2. Blueprint apex plumb-axis -->
+    <circle cx="256" cy="186" r="9" fill="#3B82F6"/>
+    <circle cx="256" cy="186" r="4" fill="#F8FAFC"/>
+    <line x1="196" y1="186" x2="237" y2="186" stroke="#3B82F6" stroke-width="3.5" stroke-linecap="round" opacity="0.7"/>
+    <line x1="275" y1="186" x2="316" y2="186" stroke="#3B82F6" stroke-width="3.5" stroke-linecap="round" opacity="0.7"/>
+
+    <!-- 3. Engineer's Framing Square / Left Wall & Foundation -->
+    <path
+      d="M138 258 H182 V356 H374 V400 H138 Z"
+      fill="url(#sbm-steel)"
+    />
+    <g stroke="#0F172A" stroke-width="4.5" stroke-linecap="round" opacity="0.75">
+      <line x1="138" y1="286" x2="155" y2="286"/>
+      <line x1="138" y1="312" x2="151" y2="312"/>
+      <line x1="138" y1="338" x2="155" y2="338"/>
+      <line x1="138" y1="364" x2="151" y2="364"/>
+      <line x1="186" y1="400" x2="186" y2="383"/>
+      <line x1="224" y1="400" x2="224" y2="387"/>
+      <line x1="262" y1="400" x2="262" y2="383"/>
+      <line x1="300" y1="400" x2="300" y2="387"/>
+      <line x1="338" y1="400" x2="338" y2="383"/>
+    </g>
+
+    <!-- 4. Staggered Masonry Block Courses -->
+    <rect x="198" y="254" width="104" height="40" rx="6" fill="url(#sbm-steel)"/>
+    <rect x="314" y="254" width="60" height="40" rx="6" fill="url(#sbm-orange)"/>
+    <rect x="198" y="304" width="64" height="40" rx="6" fill="url(#sbm-orange)"/>
+    <rect x="274" y="304" width="100" height="40" rx="6" fill="url(#sbm-stone)"/>
   </g>
 </svg>

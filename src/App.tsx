@@ -312,16 +312,23 @@ export default function App() {
         {/* Strict 3-zone Top Bar */}
         <header className="sticky top-0 z-30 bg-white border-b border-slate-200 no-print">
           <div className="max-w-[1240px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
-            {/* Zone 1: Single-line brand wordmark */}
+            {/* Zone 1: Single-line brand mark & wordmark */}
             <a
               href="#calculator"
               onClick={(e) => {
                 e.preventDefault();
                 setSection('calculator');
               }}
-              className="font-display text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+              className="flex items-center gap-2.5 font-display text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
             >
-              СтройБаза
+              <img
+                src="/icon.svg"
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="w-7 h-7 rounded-md shrink-0"
+              />
+              <span>СтройБаза</span>
             </a>
 
             {/* Zone 2: 5 clean single-line navigation links */}
