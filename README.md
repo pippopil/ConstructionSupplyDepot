@@ -425,3 +425,5 @@ Workflow **«Build & Release Android APK»** запускается при push 
 10. **Исправление валидации GitHub Actions workflow (`.github/workflows/android-release.yml`):**
     - Удалено выражение `if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}` на уровне шага (GitHub Actions запрещает контекст `secrets` в `steps[*].if` с ошибкой `Unrecognized named-value: 'secrets'`).
     - Проверка наличия всех 4 секретов подписи (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) перенесена внутрь `run:` через передачу переменных в `env:` шага.
+11. **Исправление YAML-парсинга выражения релиза (`.github/workflows/android-release.yml`):**
+    - Устранена ошибка `The expression is not closed` в шаге `Publish GitHub Release`: символ ` #` внутри неэкранированной строки `сборка #{0}` воспринимался YAML-парсером как начало комментария, обрезая закрывающую скобку `}}`. Значения `tag_name` и `name` заключены в двойные кавычки, а `#{0}` заменён на `№{0}`.
