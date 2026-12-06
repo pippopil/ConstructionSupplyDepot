@@ -331,13 +331,13 @@
 
 ### Android APK и GitHub Actions (`.github/workflows/android-release.yml`)
 Workflow **«Build & Release Android APK»** запускается при push в `main`/`master`, пуше тегов `v*` или вручную (`workflow_dispatch`):
-1. Ставит **Node.js 24** (`actions/setup-node@v4`) и **Bun** (`oven-sh/setup-bun@v2`).
+1. Ставит **Node.js 24** (`actions/checkout@v6`, `actions/setup-node@v6` с `package-manager-cache: false`) и **Bun** (`oven-sh/setup-bun@v2`).
 2. Устанавливает зависимости с приоритетом `package-lock.json` → `bun.lock` (`bun install --frozen-lockfile || bun install`) → `npm install --legacy-peer-deps`.
 3. Собирает веб-бандл `npm run build` с опциональной переменной окружения `vars.VITE_API_BASE_URL` (для подключения онлайн-функций ИИ и погоды из standalone-APK к развёрнутому бэкенду).
-4. Настраивает **Java 21**, **Android SDK**, принимает лицензии и ставит `platforms;android-37` + `build-tools;37.0.0`.
+4. Настраивает **Java 21** (`actions/setup-java@v5`), **Android SDK** (`android-actions/setup-android@v4`), принимает лицензии и ставит `platforms;android-37` + `build-tools;37.0.0`.
 5. Генерирует и синхронизирует нативный проект (`npx cap add android` + `npx cap sync android`) с `CI: 'true'`, затем копирует `public/pwa-192x192.png` и `public/pwa-maskable-512x512.png` в `mipmap-*` каталоги Android.
 6. Собирает `app-debug.apk` (`./gradlew assembleDebug`), а в шаге `Build Signed Release APK` проверяет внутри bash-скрипта наличие всех 4 секретов (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) и при их наличии подписывает release APK (`./gradlew assembleRelease`), иначе корректно пропускает шаг (без использования `secrets.*` в `if:`, запрещённого синтаксисом GitHub Actions).
-7. Загружает артефакт `stroybaza-android-apk` и автоматически публикует **GitHub Release** (`softprops/action-gh-release@v2`).
+7. Загружает артефакт `stroybaza-android-apk` (`actions/upload-artifact@v6`) и автоматически публикует **GitHub Release** (`softprops/action-gh-release@v3`).
 
 ---
 
@@ -431,3 +431,5 @@ Workflow **«Build & Release Android APK»** запускается при push 
     - Разработана фирменная геометрическая эмблема приложения на тёмном чертёжном фоне (`#0F172A`): двускатная кровля с фаской в терракотово-оранжевом градиенте (`#FB923C → #C2410C`), инженерный угольник-фундамент с миллиметровой линейкой, перевязка кладочных блоков и чертёжная ось/прицел (`#3B82F6`).
     - Обновлены `public/icon.svg`, адаптивная иконка `public/icon-maskable.svg` (безопасная зона 68% для Android), а также все растровые иконки (`pwa-512x512.png`, `pwa-192x192.png`, `pwa-maskable-512x512.png`, `apple-touch-icon.png`).
     - Иконка `/icon.svg` встроена рядом с логотипом в верхней шапке приложения (`src/App.tsx`).
+13. **Миграция GitHub Actions на нативный Node.js 24 (`.github/workflows/android-release.yml`):**
+    - Устранены предупреждения раннера об устаревании Node.js 20 и `actions/setup-java@v4`: экшены обновлены до нативных версий под Node.js 24 — `actions/checkout@v6`, `actions/setup-node@v6` (с `package-manager-cache: false`), `actions/setup-java@v5`, `android-actions/setup-android@v4`, `actions/upload-artifact@v6` и `softprops/action-gh-release@v3`.
