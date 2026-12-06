@@ -1,0 +1,894 @@
+import 'dotenv/config';
+import express from 'express';
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = 3000;
+
+function getAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('GEMINI_API_KEY_MISSING');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+interface GroundingSource {
+  title: string;
+  url: string;
+}
+
+function extractGroundingSources(response: unknown): GroundingSource[] {
+  const resp = response as {
+    candidates?: Array<{
+      groundingMetadata?: {
+        groundingChunks?: Array<{
+          web?: { uri?: string; title?: string };
+        }>;
+      };
+    }>;
+  };
+  const chunks = resp?.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  const seen = new Set<string>();
+  const sources: GroundingSource[] = [];
+  for (const chunk of chunks) {
+    const uri = chunk?.web?.uri;
+    const title = chunk?.web?.title;
+    if (uri && !seen.has(uri)) {
+      seen.add(uri);
+      sources.push({
+        title: title?.trim() || new URL(uri).hostname,
+        url: uri,
+      });
+    }
+  }
+  return sources.slice(0, 6);
+}
+
+function extractJsonObject<T>(rawText: string): T | null {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function formatApiError(err: unknown): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw === 'GEMINI_API_KEY_MISSING') {
+    return {
+      status: 503,
+      message: 'Ключ GEMINI_API_KEY не настроен на сервере. Добавьте его в настройках Secrets.',
+    };
+  }
+  if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('403') || raw.includes('400')) {
+    return {
+      status: 400,
+      message: 'Ошибка авторизации Gemini API. Проверьте ключ GEMINI_API_KEY в панели Settings > Secrets.',
+    };
+  }
+  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+    return {
+      status: 429,
+      message: 'Превышен лимит запросов к Gemini API. Повторите попытку чуть позже.',
+    };
+  }
+  if (raw.includes('UNAVAILABLE') || raw.includes('503') || raw.includes('high demand')) {
+    return {
+      status: 503,
+      message: 'Сервис анализа временно перегружен из-за высокой нагрузки. Повторите запрос через 10–15 секунд.',
+    };
+  }
+  return {
+    status: 500,
+    message: `Не удалось получить данные из сети: ${raw}`,
+  };
+}
+
+async function generateWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient = msg.includes('UNAVAILABLE') || msg.includes('503') || msg.includes('high demand');
+      if (!isTransient || attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200 * attempt));
+    }
+  }
+  throw lastErr;
+}
+
+async function createServer() {
+  const app = express();
+  const allowedAppOrigins = new Set([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+    'http://localhost:3000',
+  ]);
+  if (process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL') {
+    allowedAppOrigins.add(process.env.APP_URL.replace(/\/+$/, ''));
+  }
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && allowedAppOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
+  const standardJson = express.json({ limit: '1mb' });
+  const uploadJson = express.json({ limit: '12mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/project/analyze') {
+      uploadJson(req, res, next);
+    } else {
+      standardJson(req, res, next);
+    }
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.get('/api/weather', async (req, res) => {
+    const rawLat = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
+    const rawLon = typeof req.query.lon === 'string' ? Number(req.query.lon) : NaN;
+    const region = typeof req.query.region === 'string' ? req.query.region.trim() : '';
+
+    let lat = Number.isFinite(rawLat) ? rawLat : NaN;
+    let lon = Number.isFinite(rawLon) ? rawLon : NaN;
+    let resolvedName = region;
+
+    try {
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+        if (region.length < 2) {
+          res.status(400).json({ error: 'Укажите координаты или название города/региона для прогноза погоды.' });
+          return;
+        }
+
+        const streetOrPlotPattern = /^(ул\.?|улица|пер\.?|д\.?\s*\d|дом\s+\d|уч\.?|участок|кв\.?)/i;
+        const settlementPrefix = /^(г\.?|город|д\.?|деревня|с\.?|село|п\.?|пос\.?|посёлок|поселок|р-н|район)\s+/i;
+        const candidates: string[] = [];
+        for (const part of region.split(',').map((s) => s.trim()).filter(Boolean)) {
+          if (streetOrPlotPattern.test(part)) continue;
+          const clean = part
+            .replace(/\b(обл\.?|область|край|респ\.?|республика|р-н|район)\b/gi, '')
+            .replace(settlementPrefix, '')
+            .trim();
+          if (clean.length >= 2 && !/^\d+$/.test(clean) && !candidates.includes(clean)) {
+            candidates.push(clean);
+          }
+        }
+        if (!candidates.includes(region)) {
+          candidates.push(region);
+        }
+
+        let matchedPlace: { name: string; admin1?: string; latitude: number; longitude: number } | null = null;
+        for (const candidate of candidates.slice(0, 5)) {
+          const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(candidate)}&count=1&language=ru&format=json`;
+          const geoResp = await fetch(geoUrl, { signal: AbortSignal.timeout(6000) });
+          if (!geoResp.ok) continue;
+          const geoData = (await geoResp.json()) as {
+            results?: Array<{ name: string; admin1?: string; latitude: number; longitude: number }>;
+          };
+          if (geoData.results && geoData.results.length > 0) {
+            matchedPlace = geoData.results[0];
+            break;
+          }
+        }
+
+        if (!matchedPlace) {
+          res.status(404).json({
+            error: `Населённый пункт «${region}» не найден. Уточните город или введите координаты GPS.`,
+          });
+          return;
+        }
+
+        lat = matchedPlace.latitude;
+        lon = matchedPlace.longitude;
+        resolvedName = matchedPlace.admin1
+          ? `${matchedPlace.name}, ${matchedPlace.admin1}`
+          : matchedPlace.name;
+      }
+
+      if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+        res.status(400).json({ error: 'Некорректные географические координаты.' });
+        return;
+      }
+
+      const forecastUrl =
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}` +
+        `&current=temperature_2m,precipitation,wind_speed_10m,weather_code` +
+        `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max` +
+        `&wind_speed_unit=ms&timezone=auto&forecast_days=4`;
+
+      const weatherResp = await fetch(forecastUrl, { signal: AbortSignal.timeout(7000) });
+      if (!weatherResp.ok) {
+        res.status(502).json({ error: 'Сервис метеопрогноза временно недоступен.' });
+        return;
+      }
+
+      const data = (await weatherResp.json()) as {
+        current?: {
+          temperature_2m?: number;
+          precipitation?: number;
+          wind_speed_10m?: number;
+          weather_code?: number;
+        };
+        daily?: {
+          time?: string[];
+          weather_code?: number[];
+          temperature_2m_min?: number[];
+          temperature_2m_max?: number[];
+          precipitation_sum?: number[];
+          wind_speed_10m_max?: number[];
+        };
+      };
+
+      if (!data.current || !data.daily?.time) {
+        res.status(502).json({ error: 'Получен неполный ответ от метеосервиса.' });
+        return;
+      }
+
+      const daily = data.daily.time.map((date, idx) => ({
+        date,
+        tempMinC: Math.round(data.daily?.temperature_2m_min?.[idx] ?? 0),
+        tempMaxC: Math.round(data.daily?.temperature_2m_max?.[idx] ?? 0),
+        precipMm: Number((data.daily?.precipitation_sum?.[idx] ?? 0).toFixed(1)),
+        windMaxMs: Number((data.daily?.wind_speed_10m_max?.[idx] ?? 0).toFixed(1)),
+        weatherCode: data.daily?.weather_code?.[idx] ?? 0,
+      }));
+
+      res.json({
+        locationName: resolvedName || `${lat.toFixed(2)}, ${lon.toFixed(2)}`,
+        latitude: lat,
+        longitude: lon,
+        current: {
+          temperatureC: Number((data.current.temperature_2m ?? 0).toFixed(1)),
+          windMs: Number((data.current.wind_speed_10m ?? 0).toFixed(1)),
+          precipMm: Number((data.current.precipitation ?? 0).toFixed(1)),
+          weatherCode: data.current.weather_code ?? 0,
+        },
+        daily,
+      });
+    } catch {
+      res.status(502).json({ error: 'Не удалось загрузить прогноз погоды из сети. Проверьте подключение и повторите попытку.' });
+    }
+  });
+
+  app.post('/api/guides/generate', async (req, res) => {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    if (query.length < 3 || query.length > 240) {
+      res.status(400).json({ error: 'Введите название объекта или работы (от 3 до 240 символов).' });
+      return;
+    }
+
+    try {
+      const ai = getAiClient();
+      const prompt = `Ты — опытный инженер-строитель и прораб. Найди актуальные строительные нормы (СНиП, СП, ГОСТ) и составь подробную практическую пошаговую инструкцию на русском языке по запросу: "${query}".
+
+Верни ответ СТРОГО в виде валидного JSON-объекта без лишнего текста вокруг, следующей структуры:
+{
+  "title": "Чёткое название инструкции",
+  "category": "Категория работ (например: Полы, Кровля, Электрика, Отделка, Фундамент)",
+  "difficulty": "Базовый" | "Средний" | "Профессиональный",
+  "estimatedTime": "Ориентировочное время выполнения",
+  "summary": "Краткое техническое описание результата и технологии (2–3 предложения)",
+  "tools": ["Инструмент 1", "Инструмент 2", "..."],
+  "materials": ["Материал 1 с маркой/размером", "Материал 2", "..."],
+  "steps": [
+    {
+      "title": "1. Название этапа",
+      "description": "Подробное описание технологии, последовательность действий, толщины и расход",
+      "criticalNorm": "Важный технический допуск, температура, время высыхания или норма СП/ГОСТ (если применимо)"
+    }
+  ],
+  "commonMistakes": ["Типичная ошибка 1 и почему её нельзя допускать", "Ошибка 2", "Ошибка 3"]
+}`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const text = response.text ?? '';
+      const parsed = extractJsonObject<{
+        title?: string;
+        category?: string;
+        difficulty?: 'Базовый' | 'Средний' | 'Профессиональный';
+        estimatedTime?: string;
+        summary?: string;
+        tools?: string[];
+        materials?: string[];
+        steps?: Array<{ title: string; description: string; criticalNorm?: string }>;
+        commonMistakes?: string[];
+      }>(text);
+
+      if (!parsed || !parsed.title || !Array.isArray(parsed.steps) || parsed.steps.length === 0) {
+        res.status(502).json({ error: 'Сервис вернул некорректный формат инструкции. Попробуйте уточнить запрос.' });
+        return;
+      }
+
+      const sources = extractGroundingSources(response);
+
+      res.json({
+        guide: {
+          id: `web-${Date.now()}`,
+          title: parsed.title,
+          category: parsed.category || 'Из сети',
+          difficulty: parsed.difficulty || 'Средний',
+          estimatedTime: parsed.estimatedTime || 'По объёму работ',
+          summary: parsed.summary || '',
+          tools: Array.isArray(parsed.tools) ? parsed.tools : [],
+          materials: Array.isArray(parsed.materials) ? parsed.materials : [],
+          steps: parsed.steps,
+          commonMistakes: Array.isArray(parsed.commonMistakes) ? parsed.commonMistakes : [],
+          sources,
+          isWebGenerated: true,
+        },
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/advice', async (req, res) => {
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    if (question.length < 4 || question.length > 400) {
+      res.status(400).json({ error: 'Сформулируйте вопрос (от 4 до 400 символов).' });
+      return;
+    }
+
+    try {
+      const ai = getAiClient();
+      const prompt = `Ты — опытный строитель-практик и инженер-технолог. Ответь конкретно и по делу на вопрос пользователя о выборе материалов, технологии или лайфхаке: "${question}".
+
+Структурируй ответ строго в JSON:
+{
+  "recommendation": "Что лучше выбрать и почему (краткий вердикт)",
+  "comparison": "Сравнение альтернатив: плюсы, минусы, где что применять",
+  "howToDoBetter": "Практический лайфхак, как сделать надёжнее и избежать брака (с цифрами: шаги, толщины, марки, крепёж)"
+}`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const parsed = extractJsonObject<{
+        recommendation?: string;
+        comparison?: string;
+        howToDoBetter?: string;
+      }>(response.text ?? '');
+
+      if (!parsed || !parsed.recommendation) {
+        res.json({
+          advice: {
+            recommendation: (response.text ?? '').trim(),
+            comparison: '',
+            howToDoBetter: '',
+          },
+          sources: extractGroundingSources(response),
+        });
+        return;
+      }
+
+      res.json({
+        advice: {
+          recommendation: parsed.recommendation,
+          comparison: parsed.comparison ?? '',
+          howToDoBetter: parsed.howToDoBetter ?? '',
+        },
+        sources: extractGroundingSources(response),
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/materials/lookup', async (req, res) => {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    if (query.length < 2 || query.length > 160) {
+      res.status(400).json({ error: 'Введите название материала (от 2 до 160 символов).' });
+      return;
+    }
+
+    try {
+      const ai = getAiClient();
+      const prompt = `Найди точные технические характеристики, стандартные размеры (ГОСТ/ТУ), расход и область применения строительного материала: "${query}".
+
+Верни ответ СТРОГО в формате JSON:
+{
+  "name": "Точное название материала",
+  "standardOrType": "ГОСТ / марка / классификация",
+  "sizes": ["Размер 1", "Размер 2", "..."],
+  "specs": [
+    { "label": "Характеристика (плотность, прочность, расход и т.д.)", "value": "Значение с единицами" }
+  ],
+  "applications": ["Область применения 1", "Область применения 2"],
+  "avoidWhen": "Где и почему применять нельзя / ограничения",
+  "proTip": "Практический совет по выбору и монтажу"
+}`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const parsed = extractJsonObject<{
+        name?: string;
+        standardOrType?: string;
+        sizes?: string[];
+        specs?: Array<{ label: string; value: string }>;
+        applications?: string[];
+        avoidWhen?: string;
+        proTip?: string;
+      }>(response.text ?? '');
+
+      if (!parsed || !parsed.name) {
+        res.status(502).json({ error: 'Не удалось структурировать данные по материалу. Уточните запрос.' });
+        return;
+      }
+
+      res.json({
+        material: {
+          id: `web-mat-${Date.now()}`,
+          category: 'mixes',
+          name: parsed.name,
+          standardOrType: parsed.standardOrType || 'Справка из сети',
+          sizes: Array.isArray(parsed.sizes) ? parsed.sizes : [],
+          specs: Array.isArray(parsed.specs) ? parsed.specs : [],
+          applications: Array.isArray(parsed.applications) ? parsed.applications : [],
+          avoidWhen: parsed.avoidWhen || 'Соблюдайте требования производителя по влажности и нагрузкам.',
+          proTip: parsed.proTip || '',
+        },
+        sources: extractGroundingSources(response),
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/project/analyze', async (req, res) => {
+    const description =
+      typeof req.body?.description === 'string' ? req.body.description.trim().slice(0, 6000) : '';
+    const regionLabel =
+      typeof req.body?.regionLabel === 'string' ? req.body.regionLabel.trim().slice(0, 120) : 'Регионы РФ';
+    const rawFile = req.body?.file as
+      | { name?: unknown; mimeType?: unknown; dataBase64?: unknown }
+      | undefined;
+
+    const BINARY_MIMES = new Set([
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'application/pdf',
+    ]);
+    const TEXT_MIMES = new Set([
+      'text/plain',
+      'text/markdown',
+      'text/csv',
+      'application/json',
+    ]);
+
+    let fileName = '';
+    let mimeType = '';
+    let base64Data = '';
+    let decodedTextSpec = '';
+
+    if (rawFile && typeof rawFile === 'object') {
+      fileName =
+        typeof rawFile.name === 'string'
+          ? path.basename(rawFile.name).replace(/[\r\n\t<>]/g, '').slice(0, 120)
+          : 'project';
+      mimeType = typeof rawFile.mimeType === 'string' ? rawFile.mimeType.toLowerCase().trim() : '';
+      base64Data = typeof rawFile.dataBase64 === 'string' ? rawFile.dataBase64.trim() : '';
+
+      // Support .md / .txt / .json when browser omits text MIME
+      const ext = path.extname(fileName).toLowerCase();
+      if ((!mimeType || mimeType === 'application/octet-stream') && ['.txt', '.md'].includes(ext)) {
+        mimeType = 'text/plain';
+      } else if ((!mimeType || mimeType === 'application/octet-stream') && ext === '.json') {
+        mimeType = 'application/json';
+      } else if ((!mimeType || mimeType === 'application/octet-stream') && ext === '.csv') {
+        mimeType = 'text/csv';
+      }
+
+      if (!BINARY_MIMES.has(mimeType) && !TEXT_MIMES.has(mimeType)) {
+        res.status(400).json({
+          error:
+            'Неподдерживаемый формат файла. Загрузите планировку (PNG, JPG, WEBP), PDF или текстовую спецификацию (TXT, MD, JSON).',
+        });
+        return;
+      }
+
+      if (base64Data.length === 0 || base64Data.length > 11_500_000) {
+        res.status(400).json({
+          error: 'Размер загружаемого файла должен быть от 1 байта до 8 МБ.',
+        });
+        return;
+      }
+
+      if (TEXT_MIMES.has(mimeType)) {
+        try {
+          decodedTextSpec = Buffer.from(base64Data, 'base64').toString('utf-8').slice(0, 20_000);
+        } catch {
+          res.status(400).json({ error: 'Не удалось прочитать текстовый файл проекта.' });
+          return;
+        }
+      }
+    }
+
+    if (!rawFile && description.length < 10) {
+      res.status(400).json({
+        error: 'Загрузите файл проекта (план/PDF/описание) или опишите будущий дом (минимум 10 символов).',
+      });
+      return;
+    }
+
+    try {
+      const ai = getAiClient();
+      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+
+      if (rawFile && BINARY_MIMES.has(mimeType)) {
+        parts.push({
+          inlineData: {
+            mimeType,
+            data: base64Data,
+          },
+        });
+      }
+
+      const promptLines = [
+        'Ты — главный инженер-строитель и сметчик ИЖС в России.',
+        'Разбери приложенный проект дома (планировку, смету, спецификацию и/или текстовое описание), определи конструктив, состав помещений, пошаговый план строительства с нуля и приблизительную сметную стоимость в рублях РФ (цены 2025–2026 гг.).',
+        `Регион расчёта: ${regionLabel}.`,
+      ];
+
+      if (fileName) {
+        promptLines.push(`Имя загруженного файла: ${fileName}.`);
+      }
+      if (description) {
+        promptLines.push(`Пожелания и описание заказчика: "${description}".`);
+      }
+      if (decodedTextSpec) {
+        promptLines.push(`Текст из загруженного файла проекта:\n"""\n${decodedTextSpec}\n"""`);
+      }
+
+      promptLines.push(
+        'Важно: для detectedParams используй строго допустимые коды: ' +
+          'floors ("1" | "1.5" | "2"), ' +
+          'wallMaterial ("gasblock" | "brick" | "frame" | "timber"), ' +
+          'foundationType ("slab" | "strip" | "pile_grill"), ' +
+          'roofType ("metal_tile" | "shingles" | "seam"), ' +
+          'finishLevel ("box" | "whitebox" | "turnkey"). ' +
+          'Укажи 6–9 последовательных шагов строительства от геологии и нулевого цикла до инженерных сетей и отделки. ' +
+          'Каждый шаг должен содержать ориентировочную стоимость approxCostRub в рублях (целое число), длительность, норму СП/СНиП и чек-лист из 2–4 пунктов.'
+      );
+
+      parts.push({ text: promptLines.join('\n\n') });
+
+      const response = await generateWithRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: { parts },
+          config: {
+            systemInstruction:
+              'Ты главный инженер-строитель и сметчик ИЖС. Отвечай лаконично и точно на русском языке без лишнего текста.',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              required: ['projectTitle', 'summary', 'detectedParams', 'steps', 'approxTotalPriceRub'],
+              properties: {
+                projectTitle: { type: Type.STRING },
+                summary: { type: Type.STRING },
+                detectedParams: {
+                  type: Type.OBJECT,
+                  properties: {
+                    areaM2: { type: Type.NUMBER },
+                    floors: { type: Type.STRING },
+                    wallMaterial: { type: Type.STRING },
+                    foundationType: { type: Type.STRING },
+                    roofType: { type: Type.STRING },
+                    finishLevel: { type: Type.STRING },
+                  },
+                },
+                rooms: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    required: ['name', 'areaM2'],
+                    properties: {
+                      name: { type: Type.STRING },
+                      areaM2: { type: Type.NUMBER },
+                    },
+                  },
+                },
+                structuralNotes: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                steps: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    required: ['stepNumber', 'phase', 'title', 'description', 'duration', 'approxCostRub'],
+                    properties: {
+                      stepNumber: { type: Type.INTEGER },
+                      phase: { type: Type.STRING },
+                      title: { type: Type.STRING },
+                      description: { type: Type.STRING },
+                      duration: { type: Type.STRING },
+                      criticalNorm: { type: Type.STRING },
+                      approxCostRub: { type: Type.NUMBER },
+                      checklist: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                    },
+                  },
+                },
+                materialBreakdown: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    required: ['name', 'quantity', 'unit', 'approxCostRub'],
+                    properties: {
+                      name: { type: Type.STRING },
+                      quantity: { type: Type.NUMBER },
+                      unit: { type: Type.STRING },
+                      approxCostRub: { type: Type.NUMBER },
+                    },
+                  },
+                },
+                approxTotalPriceRub: { type: Type.NUMBER },
+                risksAndTips: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+            },
+          },
+        })
+      );
+
+      const parsed = extractJsonObject<{
+        projectTitle?: string;
+        summary?: string;
+        detectedParams?: {
+          areaM2?: number;
+          floors?: string;
+          wallMaterial?: string;
+          foundationType?: string;
+          roofType?: string;
+          finishLevel?: string;
+        };
+        rooms?: Array<{ name?: string; areaM2?: number }>;
+        structuralNotes?: string[];
+        steps?: Array<{
+          stepNumber?: number;
+          phase?: string;
+          title?: string;
+          description?: string;
+          duration?: string;
+          criticalNorm?: string;
+          approxCostRub?: number;
+          checklist?: string[];
+        }>;
+        materialBreakdown?: Array<{
+          name?: string;
+          quantity?: number;
+          unit?: string;
+          approxCostRub?: number;
+        }>;
+        approxTotalPriceRub?: number;
+        risksAndTips?: string[];
+      }>(response.text ?? '');
+
+      if (!parsed || !Array.isArray(parsed.steps) || parsed.steps.length === 0) {
+        console.warn('[analyze] Empty or malformed response:', {
+          finishReason: response.candidates?.[0]?.finishReason,
+          preview: (response.text ?? '').slice(0, 200),
+        });
+        res.status(502).json({
+          error: 'Не удалось распознать структуру проекта. Попробуйте добавить текстовое описание или более чёткий план.',
+        });
+        return;
+      }
+
+      const resolvedProjectTitle =
+        typeof parsed.projectTitle === 'string' && parsed.projectTitle.trim()
+          ? parsed.projectTitle.trim()
+          : fileName
+            ? `Проект (${fileName})`
+            : 'Индивидуальный проект дома';
+
+      const validFloors = new Set(['1', '1.5', '2']);
+      const validWalls = new Set(['gasblock', 'brick', 'frame', 'timber']);
+      const validFoundations = new Set(['slab', 'strip', 'pile_grill']);
+      const validRoofs = new Set(['metal_tile', 'shingles', 'seam']);
+      const validFinishes = new Set(['box', 'whitebox', 'turnkey']);
+
+      const dp = parsed.detectedParams ?? {};
+      const areaM2 =
+        typeof dp.areaM2 === 'number' && Number.isFinite(dp.areaM2)
+          ? Math.max(25, Math.min(800, Math.round(dp.areaM2)))
+          : undefined;
+
+      const steps = parsed.steps.map((s, idx) => ({
+        stepNumber: typeof s.stepNumber === 'number' && s.stepNumber > 0 ? Math.round(s.stepNumber) : idx + 1,
+        phase: typeof s.phase === 'string' && s.phase.trim() ? s.phase.trim() : `Этап ${idx + 1}`,
+        title: typeof s.title === 'string' && s.title.trim() ? s.title.trim() : `Шаг ${idx + 1}`,
+        description: typeof s.description === 'string' ? s.description.trim() : '',
+        duration: typeof s.duration === 'string' && s.duration.trim() ? s.duration.trim() : '1–2 недели',
+        criticalNorm: typeof s.criticalNorm === 'string' ? s.criticalNorm.trim() : '',
+        approxCostRub:
+          typeof s.approxCostRub === 'number' && Number.isFinite(s.approxCostRub) && s.approxCostRub >= 0
+            ? Math.round(s.approxCostRub)
+            : 0,
+        checklist: Array.isArray(s.checklist)
+          ? s.checklist.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+          : [],
+      }));
+
+      const materialBreakdown = Array.isArray(parsed.materialBreakdown)
+        ? parsed.materialBreakdown
+            .filter((m) => typeof m?.name === 'string' && m.name.trim().length > 0)
+            .map((m) => ({
+              name: String(m.name).trim(),
+              quantity: typeof m.quantity === 'number' && Number.isFinite(m.quantity) ? Math.max(1, m.quantity) : 1,
+              unit: typeof m.unit === 'string' && m.unit.trim() ? m.unit.trim() : 'шт.',
+              approxCostRub:
+                typeof m.approxCostRub === 'number' && Number.isFinite(m.approxCostRub)
+                  ? Math.max(0, Math.round(m.approxCostRub))
+                  : 0,
+            }))
+        : [];
+
+      const sumStepsCost = steps.reduce((acc, s) => acc + s.approxCostRub, 0);
+      const approxTotalPriceRub =
+        typeof parsed.approxTotalPriceRub === 'number' &&
+        Number.isFinite(parsed.approxTotalPriceRub) &&
+        parsed.approxTotalPriceRub > 0
+          ? Math.round(parsed.approxTotalPriceRub)
+          : sumStepsCost;
+
+      res.json({
+        analysis: {
+          projectTitle: resolvedProjectTitle,
+          summary: (parsed.summary ?? '').trim(),
+          detectedParams: {
+            projectName: resolvedProjectTitle,
+            areaM2,
+            floors: dp.floors && validFloors.has(dp.floors) ? dp.floors : undefined,
+            wallMaterial: dp.wallMaterial && validWalls.has(dp.wallMaterial) ? dp.wallMaterial : undefined,
+            foundationType:
+              dp.foundationType && validFoundations.has(dp.foundationType) ? dp.foundationType : undefined,
+            roofType: dp.roofType && validRoofs.has(dp.roofType) ? dp.roofType : undefined,
+            finishLevel: dp.finishLevel && validFinishes.has(dp.finishLevel) ? dp.finishLevel : undefined,
+          },
+          rooms: Array.isArray(parsed.rooms)
+            ? parsed.rooms
+                .filter((r) => typeof r?.name === 'string' && r.name.trim().length > 0)
+                .map((r) => ({
+                  name: String(r.name).trim(),
+                  areaM2: typeof r.areaM2 === 'number' && Number.isFinite(r.areaM2) ? Math.round(r.areaM2 * 10) / 10 : 0,
+                }))
+            : [],
+          structuralNotes: Array.isArray(parsed.structuralNotes)
+            ? parsed.structuralNotes.filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+            : [],
+          steps,
+          materialBreakdown,
+          approxTotalPriceRub,
+          risksAndTips: Array.isArray(parsed.risksAndTips)
+            ? parsed.risksAndTips.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+            : [],
+          analyzedAt: new Date().toISOString(),
+          sourceLabel: fileName || 'Текстовое описание проекта',
+        },
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  const httpServer = http.createServer(app);
+
+  if (process.env.NODE_ENV === 'production') {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+
+    app.use('/{*splat}', async (req, res, next) => {
+      try {
+        const templatePath = path.resolve(__dirname, 'index.html');
+        let html = fs.readFileSync(templatePath, 'utf-8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+      } catch (e) {
+        next(e);
+      }
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`СтройБаза server running on http://localhost:${PORT}`);
+  });
+}
+
+createServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

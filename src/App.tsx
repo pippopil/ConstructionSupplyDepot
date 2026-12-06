@@ -1,0 +1,482 @@
+import React, { useState, useEffect } from 'react';
+import { CalculatorView } from './components/CalculatorView';
+import { GuidesView } from './components/GuidesView';
+import { LifehacksView } from './components/LifehacksView';
+import { MaterialsReferenceView } from './components/MaterialsReferenceView';
+import { SitesView } from './components/SitesView';
+import { HouseProjectView } from './components/HouseProjectView';
+import { EstimateDrawer } from './components/EstimateDrawer';
+import { EstimatePrintSheet } from './components/EstimatePrintSheet';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import type { CalculatorTabId } from './components/BlueprintDiagram';
+import type { ConstructionSite, SavedEstimateBlock } from './types/estimate';
+import type { ConstructionGuide } from './data/guidesData';
+import type { AnalyzedHouseProject, HouseProjectParams } from './utils/houseProjectPricing';
+
+type MainSection = 'calculator' | 'house' | 'guides' | 'lifehacks' | 'reference' | 'sites';
+
+const ESTIMATE_STORAGE_KEY = 'stroybaza_estimate_v1';
+const SAVED_GUIDES_STORAGE_KEY = 'stroybaza_saved_guides_v1';
+const COMPLETED_STEPS_STORAGE_KEY = 'stroybaza_completed_steps_v1';
+const SITES_STORAGE_KEY = 'stroybaza_sites_v1';
+const HOUSE_PROJECT_STORAGE_KEY = 'stroybaza_house_project_v1';
+
+const DEFAULT_HOUSE_PARAMS: HouseProjectParams = {
+  projectName: 'Жилой дом 10×12 м',
+  areaM2: 120,
+  floors: '1',
+  wallMaterial: 'gasblock',
+  foundationType: 'slab',
+  roofType: 'metal_tile',
+  finishLevel: 'whitebox',
+  regionTier: 'regional',
+  executionMode: 'self_build',
+};
+
+const DEFAULT_SITES: ConstructionSite[] = [
+  {
+    id: 'site-demo-1',
+    name: 'Загородный дом — участок №12',
+    address: 'Московская обл., д. Покровское, ул. Лесная, уч. 12',
+    coordinates: '55.83420, 36.91250',
+    stage: 'Коробка и кровля',
+    notes: 'Заезд для грузового транспорта со стороны сосновой просеки (ширина ворот 3.8 м). Доставка материалов по будням с 09:00 до 17:00.',
+    estimates: [
+      {
+        id: 'est-seed-1',
+        title: 'Несущие стены 1-го этажа (газобетон D400)',
+        objectTypeLabel: 'Кирпич и блоки',
+        dimensionsSummary: '32×3.0 м, толщина 300 мм',
+        createdAt: '2026-12-01T09:00:00.000Z',
+        lines: [
+          {
+            name: 'Газоблок несущий (600×300×250 мм)',
+            quantity: 580,
+            unit: 'шт.',
+            note: '15 подд., запас 5%',
+          },
+          {
+            name: 'Клей для газобетона',
+            quantity: 28,
+            unit: 'меш. (25 кг)',
+            note: 'всего 690 кг',
+          },
+          {
+            name: 'Арматура Ø8 мм (штроба)',
+            quantity: 256,
+            unit: 'пог. м',
+            note: 'армирование каждый 3-й ряд',
+          },
+        ],
+      },
+    ],
+    updatedAt: '2026-12-01T09:00:00.000Z',
+  },
+];
+
+const NAV_ITEMS: Array<{ id: MainSection; label: string }> = [
+  { id: 'calculator', label: 'Калькулятор' },
+  { id: 'house', label: 'Проект дома' },
+  { id: 'guides', label: 'Инструкции' },
+  { id: 'lifehacks', label: 'Лайфхаки' },
+  { id: 'reference', label: 'Справочник' },
+  { id: 'sites', label: 'Объекты' },
+];
+
+export default function App() {
+  const [section, setSection] = useState<MainSection>('calculator');
+  const [calcTab, setCalcTab] = useState<CalculatorTabId>('masonry');
+  const [isEstimateOpen, setIsEstimateOpen] = useState(false);
+
+  const [estimateItems, setEstimateItems] = useState<SavedEstimateBlock[]>(() => {
+    try {
+      const raw = localStorage.getItem(ESTIMATE_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as SavedEstimateBlock[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [sites, setSites] = useState<ConstructionSite[]>(() => {
+    try {
+      const raw = localStorage.getItem(SITES_STORAGE_KEY);
+      return raw !== null ? (JSON.parse(raw) as ConstructionSite[]) : DEFAULT_SITES;
+    } catch {
+      return DEFAULT_SITES;
+    }
+  });
+
+  const [savedGuides, setSavedGuides] = useState<ConstructionGuide[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_GUIDES_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as ConstructionGuide[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [completedSteps, setCompletedSteps] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(COMPLETED_STEPS_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const [houseState, setHouseState] = useState<{
+    params: HouseProjectParams;
+    analysis: AnalyzedHouseProject | null;
+    completedStepMap: Record<string, boolean>;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem(HOUSE_PROJECT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          params?: HouseProjectParams;
+          analysis?: AnalyzedHouseProject | null;
+          completedStepMap?: Record<string, boolean>;
+        };
+        return {
+          params: parsed.params ?? DEFAULT_HOUSE_PARAMS,
+          analysis: parsed.analysis ?? null,
+          completedStepMap: parsed.completedStepMap ?? {},
+        };
+      }
+    } catch {
+      // Ignore parse errors
+    }
+    return {
+      params: DEFAULT_HOUSE_PARAMS,
+      analysis: null,
+      completedStepMap: {},
+    };
+  });
+
+  const [printPayload, setPrintPayload] = useState<{
+    items: SavedEstimateBlock[];
+    siteName?: string;
+    address?: string;
+    notes?: string;
+  }>({ items: [] });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ESTIMATE_STORAGE_KEY, JSON.stringify(estimateItems));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [estimateItems]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SITES_STORAGE_KEY, JSON.stringify(sites));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [sites]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_GUIDES_STORAGE_KEY, JSON.stringify(savedGuides));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [savedGuides]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COMPLETED_STEPS_STORAGE_KEY, JSON.stringify(completedSteps));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [completedSteps]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HOUSE_PROJECT_STORAGE_KEY, JSON.stringify(houseState));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [houseState]);
+
+  const handleAddToEstimate = (block: Omit<SavedEstimateBlock, 'id' | 'createdAt'>) => {
+    const newItem: SavedEstimateBlock = {
+      ...block,
+      id: `est-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    setEstimateItems((prev) => [newItem, ...prev]);
+  };
+
+  const handleRemoveEstimateItem = (id: string) => {
+    setEstimateItems((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleClearEstimate = () => {
+    setEstimateItems([]);
+  };
+
+  const handleCreateSite = (siteData: Omit<ConstructionSite, 'id' | 'updatedAt'>): string => {
+    const id = `site-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newSite: ConstructionSite = {
+      ...siteData,
+      id,
+      updatedAt: new Date().toISOString(),
+    };
+    setSites((prev) => [newSite, ...prev]);
+    return id;
+  };
+
+  const handleUpdateSite = (
+    id: string,
+    patch: Partial<Omit<ConstructionSite, 'id'>>
+  ) => {
+    setSites((prev) =>
+      prev.map((site) =>
+        site.id === id ? { ...site, ...patch, updatedAt: new Date().toISOString() } : site
+      )
+    );
+  };
+
+  const handleDeleteSite = (id: string) => {
+    setSites((prev) => prev.filter((site) => site.id !== id));
+  };
+
+  const handleAttachActiveEstimateToSite = (siteId: string) => {
+    if (estimateItems.length === 0) return;
+    setSites((prev) =>
+      prev.map((site) => {
+        if (site.id !== siteId) return site;
+        const clonedBlocks = estimateItems.map((b) => ({
+          ...b,
+          id: `est-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        }));
+        return {
+          ...site,
+          estimates: [...clonedBlocks, ...site.estimates],
+          updatedAt: new Date().toISOString(),
+        };
+      })
+    );
+  };
+
+  const handleLoadSiteEstimateToActive = (items: SavedEstimateBlock[]) => {
+    const cloned = items.map((b) => ({
+      ...b,
+      id: `est-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    }));
+    setEstimateItems(cloned);
+  };
+
+  const triggerPrint = (payload: {
+    items: SavedEstimateBlock[];
+    siteName?: string;
+    address?: string;
+    notes?: string;
+  }) => {
+    setPrintPayload(payload);
+    setTimeout(() => {
+      window.print();
+    }, 60);
+  };
+
+  const handleSaveGuide = (guide: ConstructionGuide) => {
+    setSavedGuides((prev) => {
+      if (prev.some((g) => g.id === guide.id)) return prev;
+      return [guide, ...prev];
+    });
+  };
+
+  const handleRemoveSavedGuide = (id: string) => {
+    setSavedGuides((prev) => prev.filter((g) => g.id !== id));
+  };
+
+  const handleToggleStep = (guideId: string, stepIndex: number) => {
+    const key = `${guideId}:${stepIndex}`;
+    setCompletedSteps((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
+
+  const handleOpenCalculatorFromRef = (tab: CalculatorTabId) => {
+    setCalcTab(tab);
+    setSection('calculator');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <>
+      <div className="min-h-screen flex flex-col bg-[#F6F7F8] text-[#111827] print:hidden">
+        {/* Strict 3-zone Top Bar */}
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 no-print">
+          <div className="max-w-[1240px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+            {/* Zone 1: Single-line brand wordmark */}
+            <a
+              href="#calculator"
+              onClick={(e) => {
+                e.preventDefault();
+                setSection('calculator');
+              }}
+              className="font-display text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            >
+              СтройБаза
+            </a>
+
+            {/* Zone 2: 5 clean single-line navigation links */}
+            <nav aria-label="Основные разделы" className="hidden md:flex items-center gap-6">
+              {NAV_ITEMS.map((item) => {
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSection(item.id)}
+                    className={`text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'border-[#C2410C] text-slate-900'
+                        : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Zone 3: Install & primary estimate action */}
+            <div className="shrink-0 flex items-center gap-2">
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => setIsEstimateOpen(true)}
+                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 font-mono tabular-nums"
+              >
+                Моя смета ({estimateItems.length})
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile navigation grid (3x2 layout fits 390px cleanly without clipping) */}
+          <nav
+            aria-label="Мобильная навигация"
+            className="md:hidden border-t border-slate-100 px-2 py-1.5 grid grid-cols-3 gap-1"
+          >
+            {NAV_ITEMS.map((item) => {
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSection(item.id)}
+                  className={`px-2 py-1.5 rounded-md text-[11px] font-medium text-center whitespace-nowrap transition-colors ${
+                    active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900 bg-slate-50/70'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        </header>
+
+        {/* Main Content Viewport */}
+        <main className="flex-1 max-w-[1240px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          {section === 'calculator' && (
+            <CalculatorView initialTab={calcTab} onAddToEstimate={handleAddToEstimate} />
+          )}
+          {section === 'house' && (
+            <HouseProjectView
+              params={houseState.params}
+              analysis={houseState.analysis}
+              completedStepMap={houseState.completedStepMap}
+              onChangeParams={(nextParams) =>
+                setHouseState((prev) => ({ ...prev, params: nextParams }))
+              }
+              onSetAnalysis={(nextAnalysis) =>
+                setHouseState((prev) => ({ ...prev, analysis: nextAnalysis }))
+              }
+              onToggleStepDone={(stepKey) =>
+                setHouseState((prev) => ({
+                  ...prev,
+                  completedStepMap: {
+                    ...prev.completedStepMap,
+                    [stepKey]: !prev.completedStepMap[stepKey],
+                  },
+                }))
+              }
+              onAddToEstimate={handleAddToEstimate}
+              onCreateSiteFromProject={(siteData) => {
+                handleCreateSite(siteData);
+              }}
+            />
+          )}
+          {section === 'guides' && (
+            <GuidesView
+              savedGuides={savedGuides}
+              completedSteps={completedSteps}
+              onSaveGuide={handleSaveGuide}
+              onRemoveSavedGuide={handleRemoveSavedGuide}
+              onToggleStep={handleToggleStep}
+            />
+          )}
+          {section === 'lifehacks' && <LifehacksView />}
+          {section === 'reference' && (
+            <MaterialsReferenceView onOpenCalculator={handleOpenCalculatorFromRef} />
+          )}
+          {section === 'sites' && (
+            <SitesView
+              sites={sites}
+              activeEstimateItems={estimateItems}
+              onCreateSite={handleCreateSite}
+              onUpdateSite={handleUpdateSite}
+              onDeleteSite={handleDeleteSite}
+              onAttachActiveEstimate={handleAttachActiveEstimateToSite}
+              onLoadSiteEstimateToActive={handleLoadSiteEstimateToActive}
+              onPrintSiteEstimate={(site) =>
+                triggerPrint({
+                  items: site.estimates,
+                  siteName: site.name,
+                  address: site.address || site.coordinates,
+                  notes: site.notes,
+                })
+              }
+              onGoToCalculator={() => setSection('calculator')}
+            />
+          )}
+        </main>
+
+        {/* Clean Quiet Footer */}
+        <footer className="border-t border-slate-200 bg-white mt-auto no-print">
+          <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+            <span>СтройБаза · Расчёт материалов, справочник ГОСТ и технологии ремонта</span>
+            <span>Расчёты носят справочный характер · Всегда проверяйте несущие узлы проектом</span>
+          </div>
+        </footer>
+
+        <EstimateDrawer
+          isOpen={isEstimateOpen}
+          onClose={() => setIsEstimateOpen(false)}
+          items={estimateItems}
+          sites={sites}
+          onRemoveItem={handleRemoveEstimateItem}
+          onClearAll={handleClearEstimate}
+          onGoToCalculator={() => setSection('calculator')}
+          onPrintEstimate={() => triggerPrint({ items: estimateItems })}
+          onAttachToSite={handleAttachActiveEstimateToSite}
+          onGoToSites={() => setSection('sites')}
+        />
+        <OfflineIndicator />
+      </div>
+
+      {/* Dedicated clean A4 print/PDF sheet */}
+      <EstimatePrintSheet
+        items={printPayload.items}
+        siteName={printPayload.siteName}
+        address={printPayload.address}
+        notes={printPayload.notes}
+      />
+    </>
+  );
+}

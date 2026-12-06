@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Full-bleed solid background for Android adaptive maskable icon -->
+  <rect width="512" height="512" fill="#0F172A"/>
+  <!-- Centered inside 72% safe zone (approx 72px margin on all sides) -->
+  <g transform="translate(76, 76) scale(0.703125)">
+    <path d="M96 244 L256 112 L416 244" fill="none" stroke="#EA580C" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M144 236 V396 H368 V236" fill="none" stroke="#F8FAFC" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="206" y="294" width="100" height="48" rx="6" fill="#EA580C"/>
+    <line x1="256" y1="294" x2="256" y2="342" stroke="#0F172A" stroke-width="6"/>
+  </g>
+</svg>
