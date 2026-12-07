@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveApiUrl } from './apiUrl';
+import { isLocalNativeWebView, resolveApiUrl } from './apiUrl';
 
 test('resolveApiUrl keeps relative /api path when baseUrl is empty', () => {
   assert.equal(resolveApiUrl('/api/weather?region=Казань'), '/api/weather?region=Казань');
@@ -15,5 +15,44 @@ test('resolveApiUrl prepends configured backend origin without duplicate slashes
   assert.equal(
     resolveApiUrl('api/guides/generate', 'https://stroybaza.example.com'),
     'https://stroybaza.example.com/api/guides/generate'
+  );
+});
+
+test('isLocalNativeWebView detects standalone Capacitor APK without VITE_API_BASE_URL', () => {
+  assert.equal(
+    isLocalNativeWebView({
+      protocol: 'https:',
+      hostname: 'localhost',
+      hasNativeBridge: true,
+      configuredBaseUrl: '',
+    }),
+    true
+  );
+  assert.equal(
+    isLocalNativeWebView({
+      protocol: 'capacitor:',
+      hostname: 'localhost',
+      hasNativeBridge: false,
+      configuredBaseUrl: '',
+    }),
+    true
+  );
+  assert.equal(
+    isLocalNativeWebView({
+      protocol: 'https:',
+      hostname: 'localhost',
+      hasNativeBridge: true,
+      configuredBaseUrl: 'https://api.stroybaza.ru',
+    }),
+    false
+  );
+  assert.equal(
+    isLocalNativeWebView({
+      protocol: 'http:',
+      hostname: 'localhost',
+      hasNativeBridge: false,
+      configuredBaseUrl: '',
+    }),
+    false
   );
 });

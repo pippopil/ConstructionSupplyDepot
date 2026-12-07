@@ -7,10 +7,45 @@ export function resolveApiUrl(path: string, baseUrl?: string): string {
   return `${trimmedBase}${normalizedPath}`;
 }
 
-export function apiUrl(path: string): string {
+export function getConfiguredApiBaseUrl(): string {
   const envBase =
     typeof import.meta !== 'undefined' && import.meta.env
       ? (import.meta.env.VITE_API_BASE_URL as string | undefined)
       : undefined;
-  return resolveApiUrl(path, envBase);
+  return (envBase ?? '').trim();
+}
+
+export function apiUrl(path: string): string {
+  return resolveApiUrl(path, getConfiguredApiBaseUrl());
+}
+
+export function isLocalNativeWebView(params: {
+  protocol?: string;
+  hostname?: string;
+  hasNativeBridge?: boolean;
+  configuredBaseUrl?: string;
+}): boolean {
+  if ((params.configuredBaseUrl ?? '').trim().length > 0) {
+    return false;
+  }
+  const protocol = (params.protocol ?? '').toLowerCase();
+  const hostname = (params.hostname ?? '').toLowerCase();
+  if (protocol === 'capacitor:' || protocol === 'file:') {
+    return true;
+  }
+  return Boolean(params.hasNativeBridge) && (hostname === 'localhost' || hostname === '127.0.0.1');
+}
+
+export function isStandaloneNativeWithoutApi(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  const hasNativeBridge = typeof cap?.isNativePlatform === 'function' ? Boolean(cap.isNativePlatform()) : false;
+  return isLocalNativeWebView({
+    protocol: window.location?.protocol,
+    hostname: window.location?.hostname,
+    hasNativeBridge,
+    configuredBaseUrl: getConfiguredApiBaseUrl(),
+  });
 }

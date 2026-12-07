@@ -2,7 +2,9 @@ import React from 'react';
 
 export type CalculatorTabId =
   | 'masonry'
+  | 'foundation'
   | 'concrete'
+  | 'roofing'
   | 'drywall'
   | 'finishing'
   | 'tile'
@@ -16,6 +18,8 @@ interface BlueprintDiagramProps {
   tertiaryLabel?: string;
   metaText: string;
   lightingGrid?: { rows: number; cols: number; count: number };
+  foundationType?: 'strip' | 'slab';
+  roofGeometry?: 'gable' | 'single_slope';
 }
 
 export const BlueprintDiagram: React.FC<BlueprintDiagramProps> = ({
@@ -25,6 +29,8 @@ export const BlueprintDiagram: React.FC<BlueprintDiagramProps> = ({
   tertiaryLabel,
   metaText,
   lightingGrid,
+  foundationType = 'strip',
+  roofGeometry = 'gable',
 }) => {
   return (
     <div
@@ -88,6 +94,59 @@ export const BlueprintDiagram: React.FC<BlueprintDiagramProps> = ({
               <text x="336" y="73" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
                 {secondaryLabel}
               </text>
+            </g>
+          )}
+
+          {mode === 'foundation' && (
+            <g>
+              {foundationType === 'strip' ? (
+                <>
+                  {/* Strip foundation plan (left) + cross-section (right) */}
+                  <rect x="34" y="20" width="166" height="94" fill="none" stroke="#1E293B" strokeWidth="1.6" />
+                  <rect x="46" y="32" width="142" height="70" fill="#FFFFFF" stroke="#1E293B" strokeWidth="1.2" />
+                  <rect x="34" y="20" width="166" height="12" fill="url(#hatch)" />
+                  <rect x="34" y="102" width="166" height="12" fill="url(#hatch)" />
+                  <rect x="34" y="32" width="12" height="70" fill="url(#hatch)" />
+                  <rect x="188" y="32" width="12" height="70" fill="url(#hatch)" />
+                  {/* Inner load-bearing strip */}
+                  <rect x="112" y="32" width="10" height="70" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1" />
+                  {/* Cross section callout on right */}
+                  <rect x="242" y="26" width="44" height="84" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1.5" />
+                  <circle cx="250" cy="36" r="2.3" fill="#C2410C" />
+                  <circle cx="278" cy="36" r="2.3" fill="#C2410C" />
+                  <circle cx="250" cy="100" r="2.3" fill="#C2410C" />
+                  <circle cx="278" cy="100" r="2.3" fill="#C2410C" />
+                  <line x1="250" y1="36" x2="250" y2="100" stroke="#C2410C" strokeWidth="1" strokeDasharray="3 2" />
+                  <line x1="278" y1="36" x2="278" y2="100" stroke="#C2410C" strokeWidth="1" strokeDasharray="3 2" />
+                  <text x="117" y="132" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
+                    {primaryLabel}
+                  </text>
+                  <text x="264" y="132" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
+                    {secondaryLabel}
+                  </text>
+                  {tertiaryLabel && (
+                    <text x="322" y="70" textAnchor="middle" className="fill-slate-700 text-[9px] font-mono">
+                      {tertiaryLabel}
+                    </text>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* Monolithic slab isometric + stiffening ribs */}
+                  <polygon points="48,50 264,50 302,28 86,28" fill="#F1F5F9" stroke="#1E293B" strokeWidth="1.4" />
+                  <rect x="48" y="50" width="216" height="36" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1.5" />
+                  <polygon points="264,50 302,28 302,64 264,86" fill="#E2E8F0" stroke="#1E293B" strokeWidth="1.4" />
+                  {/* Rib hints */}
+                  <rect x="48" y="86" width="26" height="14" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1.2" />
+                  <rect x="238" y="86" width="26" height="14" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1.2" />
+                  {/* Double rebar mesh */}
+                  <line x1="56" y1="60" x2="256" y2="60" stroke="#C2410C" strokeWidth="1.1" strokeDasharray="4 2" />
+                  <line x1="56" y1="76" x2="256" y2="76" stroke="#C2410C" strokeWidth="1.1" strokeDasharray="4 2" />
+                  <text x="175" y="124" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
+                    {primaryLabel} · {secondaryLabel}{tertiaryLabel ? ` (${tertiaryLabel})` : ''}
+                  </text>
+                </>
+              )}
             </g>
           )}
 
@@ -255,6 +314,48 @@ export const BlueprintDiagram: React.FC<BlueprintDiagramProps> = ({
               </g>
             );
           })()}
+
+          {mode === 'roofing' && (
+            <g>
+              {roofGeometry === 'gable' ? (
+                <>
+                  {/* Gable roof profile + sheet overlap callout */}
+                  <polygon points="48,96 180,28 312,96" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1.6" />
+                  <line x1="36" y1="102" x2="180" y2="28" stroke="#C2410C" strokeWidth="2.2" />
+                  <line x1="180" y1="28" x2="324" y2="102" stroke="#C2410C" strokeWidth="2.2" />
+                  {/* Ridge & eaves baseline */}
+                  <line x1="48" y1="96" x2="312" y2="96" stroke="#64748B" strokeWidth="1.2" strokeDasharray="4 2" />
+                  <line x1="180" y1="28" x2="180" y2="96" stroke="#94A3B8" strokeWidth="1" strokeDasharray="3 2" />
+                  {/* Angle arc */}
+                  <path d="M 88 96 A 40 40 0 0 0 82 78" fill="none" stroke="#1D4ED8" strokeWidth="1.3" />
+                  <text x="180" y="128" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
+                    {primaryLabel} · {secondaryLabel}
+                  </text>
+                  {tertiaryLabel && (
+                    <text x="180" y="142" textAnchor="middle" className="fill-slate-600 text-[9px] font-mono">
+                      {tertiaryLabel}
+                    </text>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* Single-slope roof profile */}
+                  <polygon points="54,96 54,68 306,32 306,96" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1.5" />
+                  <line x1="38" y1="70" x2="322" y2="30" stroke="#C2410C" strokeWidth="2.2" />
+                  <line x1="54" y1="68" x2="306" y2="68" stroke="#94A3B8" strokeWidth="1" strokeDasharray="3 2" />
+                  <path d="M 105 68 A 48 48 0 0 0 102 60" fill="none" stroke="#1D4ED8" strokeWidth="1.3" />
+                  <text x="180" y="124" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
+                    {primaryLabel} · {secondaryLabel}
+                  </text>
+                  {tertiaryLabel && (
+                    <text x="180" y="139" textAnchor="middle" className="fill-slate-600 text-[9px] font-mono">
+                      {tertiaryLabel}
+                    </text>
+                  )}
+                </>
+              )}
+            </g>
+          )}
         </svg>
       </div>
     </div>

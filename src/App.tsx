@@ -310,7 +310,7 @@ export default function App() {
     <>
       <div className="min-h-screen flex flex-col bg-[#F6F7F8] text-[#111827] print:hidden">
         {/* Strict 3-zone Top Bar */}
-        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 no-print">
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 pt-[env(safe-area-inset-top)] no-print">
           <div className="max-w-[1240px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
             {/* Zone 1: Single-line brand mark & wordmark */}
             <a
@@ -455,7 +455,7 @@ export default function App() {
         </main>
 
         {/* Clean Quiet Footer */}
-        <footer className="border-t border-slate-200 bg-white mt-auto no-print">
+        <footer className="border-t border-slate-200 bg-white mt-auto pb-[env(safe-area-inset-bottom)] no-print">
           <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
             <span>СтройБаза · Расчёт материалов, справочник ГОСТ и технологии ремонта</span>
             <span>Расчёты носят справочный характер · Всегда проверяйте несущие узлы проектом</span>

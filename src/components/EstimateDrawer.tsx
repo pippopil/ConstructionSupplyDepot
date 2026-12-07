@@ -7,6 +7,8 @@ import {
   Check,
   Calculator,
   FileText,
+  FileDown,
+  Loader2,
   MapPin,
 } from 'lucide-react';
 import type { ConstructionSite, SavedEstimateBlock } from '../types/estimate';
@@ -16,6 +18,7 @@ import {
   downloadTextFile,
   formatEstimateAsText,
 } from '../utils/estimateExport';
+import { exportEstimateToPdf } from '../utils/estimatePdf';
 
 interface EstimateDrawerProps {
   isOpen: boolean;
@@ -44,6 +47,9 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [downloadedTxt, setDownloadedTxt] = useState(false);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [downloadedPdf, setDownloadedPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<string>('');
   const [attachedNotice, setAttachedNotice] = useState<string | null>(null);
 
@@ -72,6 +78,23 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
     setTimeout(() => setDownloadedTxt(false), 2000);
   };
 
+  const handleDownloadPdf = async () => {
+    if (generatingPdf || items.length === 0) return;
+    setGeneratingPdf(true);
+    setPdfError(null);
+    try {
+      await exportEstimateToPdf(items);
+      setDownloadedPdf(true);
+      setTimeout(() => setDownloadedPdf(false), 2500);
+    } catch (err) {
+      setPdfError(
+        err instanceof Error ? err.message : 'Не удалось сформировать PDF-файл. Попробуйте «Печать».'
+      );
+    } finally {
+      setGeneratingPdf(false);
+    }
+  };
+
   const handleAttach = () => {
     if (!targetSiteId) return;
     onAttachToSite(targetSiteId);
@@ -87,7 +110,7 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
       aria-modal="true"
       aria-label="Смета материалов проекта"
     >
-      <div className="w-full max-w-xl bg-white h-full border-l border-slate-200 flex flex-col">
+      <div className="w-full max-w-xl bg-white h-full border-l border-slate-200 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900">Смета материалов</h2>
@@ -150,12 +173,12 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
                 </div>
 
                 {sites.length > 0 ? (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                     <select
                       aria-label="Выберите строительный объект"
                       value={targetSiteId}
                       onChange={(e) => setSelectedSiteId(e.target.value)}
-                      className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                      className="w-full sm:flex-1 min-w-0 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                     >
                       {sites.map((site) => (
                         <option key={site.id} value={site.id}>
@@ -166,7 +189,7 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
                     <button
                       type="button"
                       onClick={handleAttach}
-                      className="px-3 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium whitespace-nowrap transition-colors"
+                      className="px-3 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium whitespace-nowrap transition-colors shrink-0"
                     >
                       Привязать
                     </button>
@@ -249,43 +272,65 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
         </div>
 
         {items.length > 0 && (
-          <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2.5">
-            <button
-              type="button"
-              onClick={onClearAll}
-              className="px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 rounded-lg transition-colors"
-            >
-              Очистить
-            </button>
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 space-y-2.5">
+            {pdfError && (
+              <div role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-1.5">
+                {pdfError}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={handleCopyText}
-                className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                onClick={onClearAll}
+                className="px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 rounded-lg transition-colors"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? 'Скопировано' : 'Копировать'}
+                Очистить
               </button>
-              <button
-                type="button"
-                onClick={handleDownloadTxt}
-                className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-              >
-                {downloadedTxt ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                ) : (
-                  <FileText className="w-3.5 h-3.5" />
-                )}
-                {downloadedTxt ? 'Файл скачан' : 'Скачать .txt'}
-              </button>
-              <button
-                type="button"
-                onClick={onPrintEstimate}
-                className="px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Печать / PDF
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyText}
+                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? 'Скопировано' : 'Копировать'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadTxt}
+                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {downloadedTxt ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <FileText className="w-3.5 h-3.5" />
+                  )}
+                  {downloadedTxt ? 'Файл скачан' : 'Скачать .txt'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={generatingPdf}
+                  className="px-3.5 py-2 text-xs font-semibold text-white bg-[#C2410C] hover:bg-[#9A3412] disabled:opacity-60 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {generatingPdf ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : downloadedPdf ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <FileDown className="w-3.5 h-3.5" />
+                  )}
+                  {generatingPdf ? 'Готовим PDF...' : downloadedPdf ? 'PDF скачан' : 'Скачать PDF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onPrintEstimate}
+                  className="px-3 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Печать
+                </button>
+              </div>
             </div>
           </div>
         )}

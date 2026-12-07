@@ -955,6 +955,445 @@ export function calculateLighting(input: LightingInput): LightingResult {
   };
 }
 
+export type FoundationType = 'strip' | 'slab';
+export type FoundationConcreteGrade = 'M200' | 'M250' | 'M300' | 'M350';
+
+export interface FoundationConcreteInput {
+  foundationType: FoundationType;
+  // Strip foundation dimensions
+  houseLengthM: number;
+  houseWidthM: number;
+  internalWallsLengthM: number;
+  stripWidthCm: number;
+  stripHeightCm: number;
+  // Monolithic slab dimensions
+  slabLengthM: number;
+  slabWidthM: number;
+  slabThicknessCm: number;
+  ribsLengthM: number;
+  ribsWidthCm: number;
+  ribsExtraDepthCm: number;
+  // Concrete & reserve (5-10%)
+  concreteGrade: FoundationConcreteGrade;
+  reservePercent: number;
+}
+
+export interface FoundationConcreteResult {
+  foundationType: FoundationType;
+  concreteGrade: FoundationConcreteGrade;
+  footprintAreaM2: number;
+  outerPerimeterM: number;
+  totalLinearLengthM: number;
+  baseVolumeM3: number;
+  reservePercentApplied: number;
+  reserveVolumeM3: number;
+  volumeWithReserveM3: number;
+  recommendedOrderM3: number;
+  mixerTrucks7m3: number;
+  cementBags50kg: number;
+  sandM3: number;
+  gravelM3: number;
+  waterLiters: number;
+  rebar12Meters: number;
+  rebar8Meters: number;
+  formworkAreaM2: number;
+  formworkTimberM3: number;
+  waterproofingM2: number;
+  summaryLines: EstimateLineItem[];
+}
+
+const FOUNDATION_CONCRETE_RECIPES: Record<
+  FoundationConcreteGrade,
+  { label: string; cementKg: number; sandKg: number; gravelKg: number; waterL: number }
+> = {
+  M200: { label: 'М200 (В15)', cementKg: 270, sandKg: 780, gravelKg: 1160, waterL: 180 },
+  M250: { label: 'М250 (В20)', cementKg: 325, sandKg: 740, gravelKg: 1130, waterL: 185 },
+  M300: { label: 'М300 (В22.5)', cementKg: 375, sandKg: 700, gravelKg: 1100, waterL: 190 },
+  M350: { label: 'М350 (В25)', cementKg: 420, sandKg: 660, gravelKg: 1080, waterL: 195 },
+};
+
+export function calculateFoundationConcrete(
+  input: FoundationConcreteInput
+): FoundationConcreteResult {
+  const reservePercentApplied = round2(Math.min(10, Math.max(5, input.reservePercent)));
+  const recipe = FOUNDATION_CONCRETE_RECIPES[input.concreteGrade];
+
+  let footprintAreaM2 = 0;
+  let outerPerimeterM = 0;
+  let totalLinearLengthM = 0;
+  let baseVolumeM3 = 0;
+  let formworkAreaM2 = 0;
+  let rebar12Meters = 0;
+  let rebar8Meters = 0;
+  let waterproofingM2 = 0;
+
+  if (input.foundationType === 'strip') {
+    const lengthM = Math.max(1, input.houseLengthM);
+    const widthM = Math.max(1, input.houseWidthM);
+    const internalM = Math.max(0, input.internalWallsLengthM);
+    const stripWidthM = Math.max(0.15, input.stripWidthCm / 100);
+    const stripHeightM = Math.max(0.2, input.stripHeightCm / 100);
+
+    footprintAreaM2 = round2(lengthM * widthM);
+    outerPerimeterM = round2(2 * (lengthM + widthM));
+    totalLinearLengthM = round2(outerPerimeterM + internalM);
+    baseVolumeM3 = round2(totalLinearLengthM * stripWidthM * stripHeightM);
+    formworkAreaM2 = round2(totalLinearLengthM * stripHeightM * 2);
+
+    // 4 longitudinal Ø12 bars for width <= 40cm, 6 bars for wider strips (+8% overlap)
+    const longitudinalCount = stripWidthM > 0.42 ? 6 : 4;
+    rebar12Meters = Math.ceil(totalLinearLengthM * longitudinalCount * 1.08);
+
+    // Transverse Ø8 frames (хомуты) spaced every 0.4m
+    const stirrupPerim =
+      2 * (Math.max(0.1, stripWidthM - 0.08) + Math.max(0.1, stripHeightM - 0.08)) + 0.15;
+    const stirrupsCount = Math.ceil(totalLinearLengthM / 0.4) + 1;
+    rebar8Meters = Math.ceil(stirrupsCount * stirrupPerim);
+
+    // Cushion waterproofing strip width + turn-ups
+    waterproofingM2 = Math.ceil(totalLinearLengthM * (stripWidthM + 0.3) * 1.1);
+  } else {
+    const lengthM = Math.max(1, input.slabLengthM);
+    const widthM = Math.max(1, input.slabWidthM);
+    const thicknessM = Math.max(0.1, input.slabThicknessCm / 100);
+    const ribsLenM = Math.max(0, input.ribsLengthM);
+    const ribsWidthM = Math.max(0.15, input.ribsWidthCm / 100);
+    const ribsExtraM = Math.max(0, input.ribsExtraDepthCm / 100);
+
+    footprintAreaM2 = round2(lengthM * widthM);
+    outerPerimeterM = round2(2 * (lengthM + widthM));
+    totalLinearLengthM = outerPerimeterM;
+
+    const slabVol = footprintAreaM2 * thicknessM;
+    const ribsVol = ribsLenM * ribsWidthM * ribsExtraM;
+    baseVolumeM3 = round2(slabVol + ribsVol);
+    formworkAreaM2 = round2(outerPerimeterM * (thicknessM + ribsExtraM));
+
+    // Double-layer Ø12 mesh 200x200mm (+6% overlap) + rib longitudinal bars
+    const barsAlongLength = Math.ceil(widthM / 0.2) + 1;
+    const barsAlongWidth = Math.ceil(lengthM / 0.2) + 1;
+    const meshMeters = (barsAlongLength * lengthM + barsAlongWidth * widthM) * 2 * 1.06;
+    const ribBarsMeters = ribsLenM > 0 && ribsExtraM > 0 ? ribsLenM * 4 * 1.08 : 0;
+    rebar12Meters = Math.ceil(meshMeters + ribBarsMeters);
+
+    // Edge U-pins & support chairs Ø8 every 0.4m around perimeter + rib stirrups
+    const edgePins = Math.ceil(outerPerimeterM / 0.4) * (thicknessM * 2 + 0.4);
+    const ribStirrups =
+      ribsLenM > 0 && ribsExtraM > 0
+        ? Math.ceil(ribsLenM / 0.4) * (2 * (ribsWidthM + ribsExtraM) + 0.15)
+        : 0;
+    rebar8Meters = Math.ceil(edgePins + ribStirrups);
+
+    waterproofingM2 = Math.ceil((lengthM + 0.6) * (widthM + 0.6) * 1.12);
+  }
+
+  const reserveVolumeM3 = round2(baseVolumeM3 * (reservePercentApplied / 100));
+  const volumeWithReserveM3 = round2(baseVolumeM3 + reserveVolumeM3);
+  const recommendedOrderM3 = round2(Math.ceil(volumeWithReserveM3 * 2) / 2);
+  const mixerTrucks7m3 = Math.max(1, Math.ceil(volumeWithReserveM3 / 7));
+
+  const cementKg = Math.ceil(volumeWithReserveM3 * recipe.cementKg);
+  const cementBags50kg = Math.ceil(cementKg / 50);
+  const sandM3 = round2((volumeWithReserveM3 * recipe.sandKg) / 1550);
+  const gravelM3 = round2((volumeWithReserveM3 * recipe.gravelKg) / 1450);
+  const waterLiters = Math.ceil(volumeWithReserveM3 * recipe.waterL);
+
+  // 25mm formwork board (0.025 m3 per m2 of shield) + 15% for stakes & bracing
+  const formworkTimberM3 = round2(formworkAreaM2 * 0.025 * 1.15);
+
+  const typeLabel = input.foundationType === 'strip' ? 'ленточный фундамент' : 'монолитная плита';
+
+  const summaryLines: EstimateLineItem[] = [
+    {
+      name: `Бетон товарный ${recipe.label} (${typeLabel})`,
+      quantity: volumeWithReserveM3,
+      unit: 'м³',
+      note: `чистый объём ${baseVolumeM3} м³ + запас ${reservePercentApplied}% (+${reserveVolumeM3} м³); заказ кратно 0.5 м³: ${recommendedOrderM3} м³ (${mixerTrucks7m3} микс. по 7 м³)`,
+    },
+    {
+      name: 'Арматура рифлёная А500С Ø12 мм',
+      quantity: rebar12Meters,
+      unit: 'пог. м',
+      note:
+        input.foundationType === 'strip'
+          ? 'продольные пояса с перехлёстом 8%'
+          : 'двухслойная сетка 200×200 мм с нахлёстом 6%',
+    },
+    {
+      name: 'Арматура Ø8 мм (хомуты / П-элементы)',
+      quantity: rebar8Meters,
+      unit: 'пог. м',
+      note: 'шаг установки 400 мм',
+    },
+    {
+      name: 'Доска обрезная для опалубки 25×150 мм',
+      quantity: formworkTimberM3,
+      unit: 'м³',
+      note: `площадь щитов ${formworkAreaM2} м² + 15% на колья и распорки`,
+    },
+    {
+      name: 'Гидроизоляция / техническая плёнка 200 мкм',
+      quantity: waterproofingM2,
+      unit: 'м²',
+      note: 'отсечка капиллярной влаги и защита от утечки цементного молока',
+    },
+  ];
+
+  return {
+    foundationType: input.foundationType,
+    concreteGrade: input.concreteGrade,
+    footprintAreaM2,
+    outerPerimeterM,
+    totalLinearLengthM,
+    baseVolumeM3,
+    reservePercentApplied,
+    reserveVolumeM3,
+    volumeWithReserveM3,
+    recommendedOrderM3,
+    mixerTrucks7m3,
+    cementBags50kg,
+    sandM3,
+    gravelM3,
+    waterLiters,
+    rebar12Meters,
+    rebar8Meters,
+    formworkAreaM2,
+    formworkTimberM3,
+    waterproofingM2,
+    summaryLines,
+  };
+}
+
+export type RoofingMaterialKind = 'metal_tile' | 'corrugated';
+export type RoofingAreaInputMode = 'by_footprint' | 'by_slope_area';
+export type RoofGeometryType = 'gable' | 'single_slope';
+
+export interface RoofingProfileSpec {
+  id: string;
+  kind: RoofingMaterialKind;
+  label: string;
+  totalWidthMm: number;
+  workingWidthMm: number;
+  defaultOverlapPercent: number;
+}
+
+export const ROOFING_PROFILES: RoofingProfileSpec[] = [
+  {
+    id: 'metal_tile_monterrey',
+    kind: 'metal_tile',
+    label: 'Металлочерепица «Монтеррей» (1180 / 1100 мм)',
+    totalWidthMm: 1180,
+    workingWidthMm: 1100,
+    defaultOverlapPercent: 12,
+  },
+  {
+    id: 'metal_tile_quinta',
+    kind: 'metal_tile',
+    label: 'Металлочерепица «Квинта / Каскад» (1150 / 1080 мм)',
+    totalWidthMm: 1150,
+    workingWidthMm: 1080,
+    defaultOverlapPercent: 12,
+  },
+  {
+    id: 'corrugated_c20',
+    kind: 'corrugated',
+    label: 'Профнастил С-20 / МП-20 (1150 / 1100 мм)',
+    totalWidthMm: 1150,
+    workingWidthMm: 1100,
+    defaultOverlapPercent: 10,
+  },
+  {
+    id: 'corrugated_c21',
+    kind: 'corrugated',
+    label: 'Профнастил С-21 (1051 / 1000 мм)',
+    totalWidthMm: 1051,
+    workingWidthMm: 1000,
+    defaultOverlapPercent: 10,
+  },
+  {
+    id: 'corrugated_hc35',
+    kind: 'corrugated',
+    label: 'Профнастил НС-35 усиленный (1060 / 1000 мм)',
+    totalWidthMm: 1060,
+    workingWidthMm: 1000,
+    defaultOverlapPercent: 10,
+  },
+];
+
+export interface RoofingInput {
+  profileId: string;
+  areaInputMode: RoofingAreaInputMode;
+  roofGeometry: RoofGeometryType;
+  houseLengthM: number;
+  houseWidthM: number;
+  overhangCm: number;
+  directSlopesAreaM2: number;
+  pitchDeg: number;
+  overlapPercent: number;
+  sheetLengthM: number;
+}
+
+export interface RoofingResult {
+  profile: RoofingProfileSpec;
+  pitchDeg: number;
+  slopeFactor: number;
+  horizontalAreaM2: number;
+  slopesAreaM2: number;
+  rafterLengthM: number;
+  ridgeHeightM: number;
+  ridgeLengthM: number;
+  overlapPercentApplied: number;
+  usefulAreaWithOverlapM2: number;
+  sheetsCount: number;
+  purchaseTotalAreaM2: number;
+  membraneM2: number;
+  membraneRolls75m2: number;
+  screwsCount: number;
+  ridgeElements2m: number;
+  flashingElements2m: number;
+  battenTimberM3: number;
+  summaryLines: EstimateLineItem[];
+}
+
+export function calculateRoofing(input: RoofingInput): RoofingResult {
+  const profile =
+    ROOFING_PROFILES.find((p) => p.id === input.profileId) ?? ROOFING_PROFILES[0];
+  const pitchDeg = Math.min(65, Math.max(5, input.pitchDeg));
+  const pitchRad = (pitchDeg * Math.PI) / 180;
+  const slopeFactor = round2(1 / Math.cos(pitchRad));
+  const overlapPercentApplied = round2(Math.min(35, Math.max(0, input.overlapPercent)));
+  const sheetLengthM = Math.min(8, Math.max(1.2, input.sheetLengthM));
+
+  let horizontalAreaM2 = 0;
+  let slopesAreaM2 = 0;
+  let rafterLengthM = 0;
+  let ridgeHeightM = 0;
+  let ridgeLengthM = 0;
+
+  if (input.areaInputMode === 'by_footprint') {
+    const lengthM = Math.max(2, input.houseLengthM);
+    const widthM = Math.max(2, input.houseWidthM);
+    const overhangM = Math.max(0, input.overhangCm / 100);
+    const totalLengthM = lengthM + overhangM * 2;
+    const totalWidthM = widthM + overhangM * 2;
+
+    horizontalAreaM2 = round2(totalLengthM * totalWidthM);
+    slopesAreaM2 = round2(horizontalAreaM2 * slopeFactor);
+    ridgeLengthM = round2(totalLengthM);
+
+    const runM = input.roofGeometry === 'gable' ? totalWidthM / 2 : totalWidthM;
+    rafterLengthM = round2(runM * slopeFactor);
+    ridgeHeightM = round2(runM * Math.tan(pitchRad));
+  } else {
+    slopesAreaM2 = round2(Math.max(2, input.directSlopesAreaM2));
+    horizontalAreaM2 = round2(slopesAreaM2 / slopeFactor);
+    // Estimate equivalent ridge length for accessories from area & geometry
+    const approxSide = Math.sqrt(horizontalAreaM2);
+    ridgeLengthM = round2(approxSide * 1.1);
+    const runM = input.roofGeometry === 'gable' ? approxSide / 2 : approxSide;
+    rafterLengthM = round2(runM * slopeFactor);
+    ridgeHeightM = round2(runM * Math.tan(pitchRad));
+  }
+
+  // Required useful coverage including user-defined overlap & cutting waste %
+  const usefulAreaWithOverlapM2 = round2(slopesAreaM2 * (1 + overlapPercentApplied / 100));
+
+  const workingWidthM = profile.workingWidthMm / 1000;
+  const totalWidthM = profile.totalWidthMm / 1000;
+  const usefulPerSheetM2 = workingWidthM * sheetLengthM;
+  const totalPerSheetM2 = totalWidthM * sheetLengthM;
+
+  const sheetsCount = Math.max(1, Math.ceil(usefulAreaWithOverlapM2 / usefulPerSheetM2));
+  const purchaseTotalAreaM2 = round2(sheetsCount * totalPerSheetM2);
+
+  // Underlayment membrane (75 m2 per roll, 15% overlap between strips)
+  const membraneM2 = Math.ceil(slopesAreaM2 * 1.15);
+  const membraneRolls75m2 = Math.max(1, Math.ceil(membraneM2 / 75));
+
+  // Roofing EPDM screws (~8 pcs per m2 of slope + 10% spare)
+  const screwsCount = Math.ceil(slopesAreaM2 * 8 * 1.1);
+
+  // Standard 2.0m flashing trims (useful length 1.9m considering 100mm end overlap)
+  const ridgeElements2m =
+    input.roofGeometry === 'gable' ? Math.max(1, Math.ceil(ridgeLengthM / 1.9)) : 0;
+  const totalPerimeterTrimM =
+    input.roofGeometry === 'gable'
+      ? ridgeLengthM * 2 + rafterLengthM * 4
+      : ridgeLengthM * 2 + rafterLengthM * 2;
+  const flashingElements2m = Math.max(2, Math.ceil(totalPerimeterTrimM / 1.9));
+
+  // Timber batten 25x100 (step 350mm) + counter-batten 50x50 along rafters
+  const battenLinearM = Math.ceil((slopesAreaM2 / 0.35) * 1.08);
+  const battenTimberM3 = round2(battenLinearM * 0.025 * 0.1 + slopesAreaM2 * 0.004);
+
+  const kindLabel = profile.kind === 'metal_tile' ? 'Металлочерепица' : 'Профнастил';
+
+  const summaryLines: EstimateLineItem[] = [
+    {
+      name: profile.label,
+      quantity: purchaseTotalAreaM2,
+      unit: 'м²',
+      note: `${sheetsCount} лист. по ${sheetLengthM} м; скаты ${slopesAreaM2} м² (уклон ${pitchDeg}°), нахлёст и подрезка +${overlapPercentApplied}% и боковой замок`,
+    },
+    {
+      name: 'Гидро-ветрозащитная плёнка / мембрана (рулон 75 м²)',
+      quantity: membraneRolls75m2,
+      unit: 'рул.',
+      note: `покрытие ${membraneM2} м² с перехлёстом полотен 15%`,
+    },
+    {
+      name: 'Саморезы кровельные 4.8×35 мм с EPDM-шайбой (в цвет)',
+      quantity: screwsCount,
+      unit: 'шт.',
+      note: 'расход 8 шт./м² + 10% запас',
+    },
+    ...(ridgeElements2m > 0
+      ? [
+          {
+            name: 'Коньковая планка плоская/полукруглая (2.0 м)',
+            quantity: ridgeElements2m,
+            unit: 'шт.',
+            note: `длина конька ${ridgeLengthM} м с нахлёстом 100 мм`,
+          },
+        ]
+      : []),
+    {
+      name: 'Планки карнизные и ветровые/торцевые (2.0 м)',
+      quantity: flashingElements2m,
+      unit: 'шт.',
+      note: `${kindLabel}: периметр карнизов и фронтонов`,
+    },
+    {
+      name: 'Доска обрешётки 25×100 мм + контробрешётка 50×50 мм',
+      quantity: battenTimberM3,
+      unit: 'м³',
+      note: 'шаг 350 мм под волну и вентзазор 50 мм',
+    },
+  ];
+
+  return {
+    profile,
+    pitchDeg,
+    slopeFactor,
+    horizontalAreaM2,
+    slopesAreaM2,
+    rafterLengthM,
+    ridgeHeightM,
+    ridgeLengthM,
+    overlapPercentApplied,
+    usefulAreaWithOverlapM2,
+    sheetsCount,
+    purchaseTotalAreaM2,
+    membraneM2,
+    membraneRolls75m2,
+    screwsCount,
+    ridgeElements2m,
+    flashingElements2m,
+    battenTimberM3,
+    summaryLines,
+  };
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }

@@ -538,17 +538,31 @@ async function createServer() {
         typeof rawFile.name === 'string'
           ? path.basename(rawFile.name).replace(/[\r\n\t<>]/g, '').slice(0, 120)
           : 'project';
-      mimeType = typeof rawFile.mimeType === 'string' ? rawFile.mimeType.toLowerCase().trim() : '';
+      mimeType = typeof rawFile.mimeType === 'string' ? rawFile.mimeType.toLowerCase().split(';')[0].trim() : '';
       base64Data = typeof rawFile.dataBase64 === 'string' ? rawFile.dataBase64.trim() : '';
 
-      // Support .md / .txt / .json when browser omits text MIME
+      if (mimeType === 'image/jpg' || mimeType === 'image/pjpeg') {
+        mimeType = 'image/jpeg';
+      }
+
+      // Support missing or generic MIME when mobile browsers / WebViews omit it
       const ext = path.extname(fileName).toLowerCase();
-      if ((!mimeType || mimeType === 'application/octet-stream') && ['.txt', '.md'].includes(ext)) {
-        mimeType = 'text/plain';
-      } else if ((!mimeType || mimeType === 'application/octet-stream') && ext === '.json') {
-        mimeType = 'application/json';
-      } else if ((!mimeType || mimeType === 'application/octet-stream') && ext === '.csv') {
-        mimeType = 'text/csv';
+      if (!mimeType || mimeType === 'application/octet-stream') {
+        if (['.jpg', '.jpeg', '.jpe'].includes(ext)) {
+          mimeType = 'image/jpeg';
+        } else if (ext === '.png') {
+          mimeType = 'image/png';
+        } else if (ext === '.webp') {
+          mimeType = 'image/webp';
+        } else if (ext === '.pdf') {
+          mimeType = 'application/pdf';
+        } else if (['.txt', '.md'].includes(ext)) {
+          mimeType = 'text/plain';
+        } else if (ext === '.json') {
+          mimeType = 'application/json';
+        } else if (ext === '.csv') {
+          mimeType = 'text/csv';
+        }
       }
 
       if (!BINARY_MIMES.has(mimeType) && !TEXT_MIMES.has(mimeType)) {
@@ -619,8 +633,7 @@ async function createServer() {
           'foundationType ("slab" | "strip" | "pile_grill"), ' +
           'roofType ("metal_tile" | "shingles" | "seam"), ' +
           'finishLevel ("box" | "whitebox" | "turnkey"). ' +
-          'Укажи 6–9 последовательных шагов строительства от геологии и нулевого цикла до инженерных сетей и отделки. ' +
-          'Каждый шаг должен содержать ориентировочную стоимость approxCostRub в рублях (целое число), длительность, норму СП/СНиП и чек-лист из 2–4 пунктов.'
+          'Сформируй компактно: до 8 ключевых помещений, 5–7 шагов строительства от подготовки участка до отделки (краткое описание 1–2 предложения, ориентир approxCostRub целым числом, длительность, норма СП/СНиП, 2–3 пункта checklist), до 8 основных материалов и 2–3 ключевых риска.'
       );
 
       parts.push({ text: promptLines.join('\n\n') });
@@ -631,7 +644,7 @@ async function createServer() {
           contents: { parts },
           config: {
             systemInstruction:
-              'Ты главный инженер-строитель и сметчик ИЖС. Отвечай лаконично и точно на русском языке без лишнего текста.',
+              'Ты главный инженер-строитель и сметчик ИЖС. Отвечай максимально сжато, технически точно и на русском языке.',
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             responseMimeType: 'application/json',
             responseSchema: {

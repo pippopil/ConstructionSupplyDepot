@@ -51,6 +51,7 @@ import {
   type SiteChartMetric,
 } from '../utils/siteAnalytics';
 import { apiUrl } from '../utils/apiUrl';
+import { SitesCoordinateMap } from './SitesCoordinateMap';
 
 interface SitesViewProps {
   sites: ConstructionSite[];
@@ -317,6 +318,18 @@ export const SitesView: React.FC<SitesViewProps> = ({
           />
         </div>
       </div>
+
+      {/* Interactive Coordinate Map of Active Construction Sites */}
+      {sites.length > 0 && (
+        <SitesCoordinateMap
+          sites={sites}
+          selectedSiteId={isCreating ? null : activeSite?.id ?? null}
+          onSelectSite={(siteId) => {
+            setIsCreating(false);
+            setSelectedSiteId(siteId);
+          }}
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Saved Sites List + Recharts Distribution Chart */}

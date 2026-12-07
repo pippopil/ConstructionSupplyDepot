@@ -199,3 +199,195 @@ test('calculateLighting computes fixture count, room index response to height/wa
   assert.ok(tallDarkOffice.gridCols >= 2 && tallDarkOffice.gridRows >= 2);
   assert.equal(tallDarkOffice.totalPowerW, tallDarkOffice.fixturesCount * 10);
 });
+
+import { calculateFoundationConcrete } from './calculators';
+
+test('calculateFoundationConcrete computes strip foundation volume by perimeter + inner walls with 5% and 10% reserve', () => {
+  const res5 = calculateFoundationConcrete({
+    foundationType: 'strip',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    internalWallsLengthM: 8,
+    stripWidthCm: 40,
+    stripHeightCm: 120,
+    slabLengthM: 10,
+    slabWidthM: 8,
+    slabThicknessCm: 25,
+    ribsLengthM: 0,
+    ribsWidthCm: 30,
+    ribsExtraDepthCm: 20,
+    concreteGrade: 'M300',
+    reservePercent: 5,
+  });
+
+  // Perimeter = 2*(10+8) = 36m; + 8m internal = 44m; 44 * 0.4 * 1.2 = 21.12 m3
+  assert.equal(res5.outerPerimeterM, 36);
+  assert.equal(res5.totalLinearLengthM, 44);
+  assert.equal(res5.baseVolumeM3, 21.12);
+  assert.equal(res5.reservePercentApplied, 5);
+  assert.equal(res5.reserveVolumeM3, 1.06);
+  assert.equal(res5.volumeWithReserveM3, 22.18);
+  assert.equal(res5.mixerTrucks7m3, 4);
+  assert.ok(res5.rebar12Meters > 170);
+  assert.ok(res5.formworkTimberM3 > 2.5);
+
+  const res10 = calculateFoundationConcrete({
+    foundationType: 'strip',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    internalWallsLengthM: 8,
+    stripWidthCm: 40,
+    stripHeightCm: 120,
+    slabLengthM: 10,
+    slabWidthM: 8,
+    slabThicknessCm: 25,
+    ribsLengthM: 0,
+    ribsWidthCm: 30,
+    ribsExtraDepthCm: 20,
+    concreteGrade: 'M300',
+    reservePercent: 10,
+  });
+  assert.equal(res10.reservePercentApplied, 10);
+  assert.equal(res10.reserveVolumeM3, 2.11);
+  assert.equal(res10.volumeWithReserveM3, 23.23);
+});
+
+test('calculateFoundationConcrete computes monolithic slab + stiffening ribs and clamps reserve to 5-10%', () => {
+  const slab = calculateFoundationConcrete({
+    foundationType: 'slab',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    internalWallsLengthM: 0,
+    stripWidthCm: 40,
+    stripHeightCm: 120,
+    slabLengthM: 10,
+    slabWidthM: 8,
+    slabThicknessCm: 25,
+    ribsLengthM: 36,
+    ribsWidthCm: 30,
+    ribsExtraDepthCm: 20,
+    concreteGrade: 'M250',
+    reservePercent: 7.5,
+  });
+
+  // Slab: 10*8*0.25 = 20 m3; Ribs: 36*0.3*0.2 = 2.16 m3 -> Base = 22.16 m3
+  assert.equal(slab.footprintAreaM2, 80);
+  assert.equal(slab.baseVolumeM3, 22.16);
+  assert.equal(slab.reservePercentApplied, 7.5);
+  assert.equal(slab.reserveVolumeM3, 1.66);
+  assert.equal(slab.volumeWithReserveM3, 23.82);
+
+  // Clamping boundaries (<5% -> 5%, >10% -> 10%)
+  const clampedLow = calculateFoundationConcrete({
+    foundationType: 'slab',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    internalWallsLengthM: 0,
+    stripWidthCm: 40,
+    stripHeightCm: 120,
+    slabLengthM: 10,
+    slabWidthM: 10,
+    slabThicknessCm: 20,
+    ribsLengthM: 0,
+    ribsWidthCm: 30,
+    ribsExtraDepthCm: 0,
+    concreteGrade: 'M300',
+    reservePercent: 2,
+  });
+  assert.equal(clampedLow.reservePercentApplied, 5);
+  assert.equal(clampedLow.volumeWithReserveM3, 21);
+
+  const clampedHigh = calculateFoundationConcrete({
+    foundationType: 'slab',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    internalWallsLengthM: 0,
+    stripWidthCm: 40,
+    stripHeightCm: 120,
+    slabLengthM: 10,
+    slabWidthM: 10,
+    slabThicknessCm: 20,
+    ribsLengthM: 0,
+    ribsWidthCm: 30,
+    ribsExtraDepthCm: 0,
+    concreteGrade: 'M300',
+    reservePercent: 18,
+  });
+  assert.equal(clampedHigh.reservePercentApplied, 10);
+  assert.equal(clampedHigh.volumeWithReserveM3, 22);
+});
+
+import { calculateRoofing } from './calculators';
+
+test('calculateRoofing scales slope area by 1/cos(pitchDeg) and applies overlap percentage', () => {
+  // 10x8m + 0.5m overhangs each side => 11x9m = 99 m2 horizontal; at 30 deg slopeFactor = 1/cos(30) ≈ 1.15
+  const gentle = calculateRoofing({
+    profileId: 'metal_tile_monterrey',
+    areaInputMode: 'by_footprint',
+    roofGeometry: 'gable',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    overhangCm: 50,
+    directSlopesAreaM2: 110,
+    pitchDeg: 15,
+    overlapPercent: 10,
+    sheetLengthM: 3.0,
+  });
+
+  const steep = calculateRoofing({
+    profileId: 'metal_tile_monterrey',
+    areaInputMode: 'by_footprint',
+    roofGeometry: 'gable',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    overhangCm: 50,
+    directSlopesAreaM2: 110,
+    pitchDeg: 45,
+    overlapPercent: 10,
+    sheetLengthM: 3.0,
+  });
+
+  assert.equal(gentle.horizontalAreaM2, 99);
+  assert.equal(steep.horizontalAreaM2, 99);
+  assert.ok(steep.slopesAreaM2 > gentle.slopesAreaM2 * 1.3);
+  assert.ok(steep.purchaseTotalAreaM2 > steep.usefulAreaWithOverlapM2);
+  assert.ok(steep.ridgeElements2m >= 6);
+  assert.ok(steep.screwsCount > 800);
+});
+
+test('calculateRoofing handles direct slope area mode and corrugated profile overlap increase', () => {
+  const lowOverlap = calculateRoofing({
+    profileId: 'corrugated_c20',
+    areaInputMode: 'by_slope_area',
+    roofGeometry: 'single_slope',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    overhangCm: 50,
+    directSlopesAreaM2: 100,
+    pitchDeg: 20,
+    overlapPercent: 8,
+    sheetLengthM: 2.5,
+  });
+
+  const highOverlap = calculateRoofing({
+    profileId: 'corrugated_c20',
+    areaInputMode: 'by_slope_area',
+    roofGeometry: 'single_slope',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    overhangCm: 50,
+    directSlopesAreaM2: 100,
+    pitchDeg: 20,
+    overlapPercent: 20,
+    sheetLengthM: 2.5,
+  });
+
+  assert.equal(lowOverlap.slopesAreaM2, 100);
+  assert.equal(lowOverlap.usefulAreaWithOverlapM2, 108);
+  assert.equal(highOverlap.usefulAreaWithOverlapM2, 120);
+  assert.equal(lowOverlap.ridgeElements2m, 0);
+  assert.ok(highOverlap.sheetsCount > lowOverlap.sheetsCount);
+  assert.ok(highOverlap.purchaseTotalAreaM2 > lowOverlap.purchaseTotalAreaM2);
+});
+
+

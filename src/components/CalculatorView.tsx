@@ -3,7 +3,10 @@ import { Plus, Check, RotateCcw, ArrowLeftRight } from 'lucide-react';
 import {
   MASONRY_UNITS,
   calculateMasonry,
+  calculateFoundationConcrete,
   calculateConcreteOrScreed,
+  ROOFING_PROFILES,
+  calculateRoofing,
   calculateDrywall,
   calculatePlasterAndPaint,
   calculateTile,
@@ -11,8 +14,12 @@ import {
   calculateLighting,
   ROOM_LIGHTING_PRESETS,
   type BrickThicknessMode,
+  type FoundationType,
+  type FoundationConcreteGrade,
   type ConcreteMode,
   type ConcreteGrade,
+  type RoofingAreaInputMode,
+  type RoofGeometryType,
   type DrywallMode,
   type EstimateLineItem,
   type RoomLightingType,
@@ -29,7 +36,9 @@ interface CalculatorViewProps {
 
 const TABS: Array<{ id: CalculatorTabId; label: string; subtitle: string }> = [
   { id: 'masonry', label: 'Кирпич и блоки', subtitle: 'Стены, перегородки, клей/раствор' },
-  { id: 'concrete', label: 'Бетон и стяжка', subtitle: 'Фундамент, плита, полы, ЦПС' },
+  { id: 'foundation', label: 'Бетон фундамента', subtitle: 'Лента и плита, запас 5–10%' },
+  { id: 'concrete', label: 'Бетон и стяжка', subtitle: 'Полы, ЦПС, базовые объёмы' },
+  { id: 'roofing', label: 'Кровля и скаты', subtitle: 'Металлочерепица, профнастил' },
   { id: 'drywall', label: 'Перегородки ГКЛ', subtitle: 'Профили ПН/ПС, листы, минвата' },
   { id: 'finishing', label: 'Отделка и краска', subtitle: 'Смеси, маяки, грунт' },
   { id: 'tile', label: 'Плитка и клей', subtitle: 'Раскладка, клей C1/C2, затирка' },
@@ -63,7 +72,23 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
     [masonryUnitId]
   );
 
-  // 2. Concrete & Screed state
+  // 2. Foundation Concrete state (strip & slab with 5-10% reserve)
+  const [fndType, setFndType] = useState<FoundationType>('strip');
+  const [fndHouseLenM, setFndHouseLenM] = useState(10);
+  const [fndHouseWidM, setFndHouseWidM] = useState(8);
+  const [fndInternalM, setFndInternalM] = useState(8);
+  const [fndStripWidCm, setFndStripWidCm] = useState(40);
+  const [fndStripHeightCm, setFndStripHeightCm] = useState(120);
+  const [fndSlabLenM, setFndSlabLenM] = useState(10);
+  const [fndSlabWidM, setFndSlabWidM] = useState(8);
+  const [fndSlabThickCm, setFndSlabThickCm] = useState(25);
+  const [fndRibsLenM, setFndRibsLenM] = useState(0);
+  const [fndRibsWidCm, setFndRibsWidCm] = useState(30);
+  const [fndRibsDepthCm, setFndRibsDepthCm] = useState(20);
+  const [fndGrade, setFndGrade] = useState<FoundationConcreteGrade>('M300');
+  const [fndReserve, setFndReserve] = useState(7);
+
+  // 3. Concrete & Screed state
   const [concreteMode, setConcreteMode] = useState<ConcreteMode>('screed');
   const [concLengthM, setConcLengthM] = useState(5);
   const [concWidthM, setConcWidthM] = useState(4);
@@ -71,6 +96,18 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   const [concGrade, setConcGrade] = useState<ConcreteGrade>('M300');
   const [concBagKg, setConcBagKg] = useState<25 | 40 | 50>(25);
   const [concReserve, setConcReserve] = useState(5);
+
+  // 4. Roofing state
+  const [roofProfileId, setRoofProfileId] = useState('metal_tile_monterrey');
+  const [roofAreaMode, setRoofAreaMode] = useState<RoofingAreaInputMode>('by_footprint');
+  const [roofGeometry, setRoofGeometry] = useState<RoofGeometryType>('gable');
+  const [roofHouseLenM, setRoofHouseLenM] = useState(10);
+  const [roofHouseWidM, setRoofHouseWidM] = useState(8);
+  const [roofOverhangCm, setRoofOverhangCm] = useState(50);
+  const [roofDirectAreaM2, setRoofDirectAreaM2] = useState(120);
+  const [roofPitchDeg, setRoofPitchDeg] = useState(30);
+  const [roofOverlapPct, setRoofOverlapPct] = useState(12);
+  const [roofSheetLenM, setRoofSheetLenM] = useState(3.5);
 
   // 3. Drywall state
   const [dwLengthM, setDwLengthM] = useState(4.5);
@@ -137,6 +174,42 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
     [wallLengthM, wallHeightM, openingsAreaM2, masonryUnitId, brickThickness, masonryJointMm, masonryReserve]
   );
 
+  const foundationRes = useMemo(
+    () =>
+      calculateFoundationConcrete({
+        foundationType: fndType,
+        houseLengthM: fndHouseLenM,
+        houseWidthM: fndHouseWidM,
+        internalWallsLengthM: fndInternalM,
+        stripWidthCm: fndStripWidCm,
+        stripHeightCm: fndStripHeightCm,
+        slabLengthM: fndSlabLenM,
+        slabWidthM: fndSlabWidM,
+        slabThicknessCm: fndSlabThickCm,
+        ribsLengthM: fndRibsLenM,
+        ribsWidthCm: fndRibsWidCm,
+        ribsExtraDepthCm: fndRibsDepthCm,
+        concreteGrade: fndGrade,
+        reservePercent: fndReserve,
+      }),
+    [
+      fndType,
+      fndHouseLenM,
+      fndHouseWidM,
+      fndInternalM,
+      fndStripWidCm,
+      fndStripHeightCm,
+      fndSlabLenM,
+      fndSlabWidM,
+      fndSlabThickCm,
+      fndRibsLenM,
+      fndRibsWidCm,
+      fndRibsDepthCm,
+      fndGrade,
+      fndReserve,
+    ]
+  );
+
   const concreteRes = useMemo(
     () =>
       calculateConcreteOrScreed({
@@ -149,6 +222,34 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
         reservePercent: concReserve,
       }),
     [concreteMode, concLengthM, concWidthM, concThicknessCm, concGrade, concBagKg, concReserve]
+  );
+
+  const roofingRes = useMemo(
+    () =>
+      calculateRoofing({
+        profileId: roofProfileId,
+        areaInputMode: roofAreaMode,
+        roofGeometry,
+        houseLengthM: roofHouseLenM,
+        houseWidthM: roofHouseWidM,
+        overhangCm: roofOverhangCm,
+        directSlopesAreaM2: roofDirectAreaM2,
+        pitchDeg: roofPitchDeg,
+        overlapPercent: roofOverlapPct,
+        sheetLengthM: roofSheetLenM,
+      }),
+    [
+      roofProfileId,
+      roofAreaMode,
+      roofGeometry,
+      roofHouseLenM,
+      roofHouseWidM,
+      roofOverhangCm,
+      roofDirectAreaM2,
+      roofPitchDeg,
+      roofOverlapPct,
+      roofSheetLenM,
+    ]
   );
 
   const drywallRes = useMemo(
@@ -289,6 +390,41 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
             meta: `${masonryRes.wallThicknessMm} мм · ${masonryRes.rowsCount} рядов`,
           },
         };
+      case 'foundation':
+        return {
+          defaultTitle:
+            fndType === 'strip'
+              ? `Ленточный фундамент ${fndHouseLenM}×${fndHouseWidM} м (${fndGrade})`
+              : `Плитный фундамент ${fndSlabLenM}×${fndSlabWidM} м (${fndGrade})`,
+          objectTypeLabel: 'Фундамент (бетон)',
+          dimensionsSummary:
+            fndType === 'strip'
+              ? `контур ${fndHouseLenM}×${fndHouseWidM} м + перемычки ${fndInternalM} м, лента ${fndStripWidCm}×${fndStripHeightCm} см, запас ${foundationRes.reservePercentApplied}%`
+              : `плита ${fndSlabLenM}×${fndSlabWidM} м × ${fndSlabThickCm} см${fndRibsLenM > 0 ? ` + рёбра ${fndRibsLenM} м` : ''}, запас ${foundationRes.reservePercentApplied}%`,
+          lines: foundationRes.summaryLines,
+          kpis: [
+            { label: 'Чистый объём', value: String(foundationRes.baseVolumeM3), unit: 'м³' },
+            {
+              label: `С запасом +${foundationRes.reservePercentApplied}%`,
+              value: String(foundationRes.volumeWithReserveM3),
+              unit: 'м³',
+            },
+            { label: 'Арматура Ø12', value: String(foundationRes.rebar12Meters), unit: 'пог. м' },
+            { label: 'Миксеров (по 7 м³)', value: String(foundationRes.mixerTrucks7m3), unit: 'рейс.' },
+          ],
+          diagram: {
+            primary:
+              fndType === 'strip'
+                ? `${fndHouseLenM}×${fndHouseWidM} м (L=${foundationRes.totalLinearLengthM} м)`
+                : `${fndSlabLenM} × ${fndSlabWidM} м`,
+            secondary:
+              fndType === 'strip'
+                ? `${fndStripWidCm}×${fndStripHeightCm} см`
+                : `h = ${fndSlabThickCm} см`,
+            tertiary: `+${foundationRes.reservePercentApplied}% запас`,
+            meta: `V = ${foundationRes.volumeWithReserveM3} м³ · ${fndGrade}`,
+          },
+        };
       case 'concrete':
         return {
           defaultTitle:
@@ -414,6 +550,25 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
             meta: `${lightingRes.fixturesCount} шт. · ${lightingRes.actualLux} лк · ${lightingRes.totalPowerW} Вт`,
           },
         };
+      case 'roofing':
+        return {
+          defaultTitle: `Кровля: ${roofingRes.profile.label.split('(')[0].trim()}`,
+          objectTypeLabel: 'Кровля и скаты',
+          dimensionsSummary: `скаты ${roofingRes.slopesAreaM2} м², уклон ${roofingRes.pitchDeg}°, нахлёст ${roofingRes.overlapPercentApplied}%`,
+          lines: roofingRes.summaryLines,
+          kpis: [
+            { label: 'К закупке (габарит)', value: String(roofingRes.purchaseTotalAreaM2), unit: 'м²' },
+            { label: `Листов (${roofSheetLenM} м)`, value: String(roofingRes.sheetsCount), unit: 'шт.' },
+            { label: 'Площадь скатов', value: String(roofingRes.slopesAreaM2), unit: 'м²' },
+            { label: 'Саморезы EPDM', value: String(roofingRes.screwsCount), unit: 'шт.' },
+          ],
+          diagram: {
+            primary: `S скатов = ${roofingRes.slopesAreaM2} м²`,
+            secondary: `Уклон α = ${roofingRes.pitchDeg}°`,
+            tertiary: `Нахлёст +${roofingRes.overlapPercentApplied}% · стропило ${roofingRes.rafterLengthM} м`,
+            meta: `К заказу ${roofingRes.purchaseTotalAreaM2} м² · ${roofingRes.sheetsCount} лист.`,
+          },
+        };
     }
   }, [
     activeTab,
@@ -421,6 +576,18 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
     wallLengthM,
     wallHeightM,
     masonryRes,
+    fndType,
+    fndHouseLenM,
+    fndHouseWidM,
+    fndInternalM,
+    fndStripWidCm,
+    fndStripHeightCm,
+    fndSlabLenM,
+    fndSlabWidM,
+    fndSlabThickCm,
+    fndRibsLenM,
+    fndGrade,
+    foundationRes,
     concreteMode,
     concLengthM,
     concWidthM,
@@ -428,6 +595,8 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
     concGrade,
     concBagKg,
     concreteRes,
+    roofingRes,
+    roofSheetLenM,
     dwLengthM,
     dwHeightM,
     dwSpacing,
@@ -509,7 +678,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       <div
         role="tablist"
         aria-label="Тип строительного объекта"
-        className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2"
+        className="grid grid-cols-2 sm:grid-cols-3 gap-2"
       >
         {TABS.map((tab) => {
           const isActive = activeTab === tab.id;
@@ -549,11 +718,37 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                   setWallHeightM(2.8);
                   setOpeningsAreaM2(2.4);
                   setMasonryReserve(5);
+                } else if (activeTab === 'foundation') {
+                  setFndType('strip');
+                  setFndHouseLenM(10);
+                  setFndHouseWidM(8);
+                  setFndInternalM(8);
+                  setFndStripWidCm(40);
+                  setFndStripHeightCm(120);
+                  setFndSlabLenM(10);
+                  setFndSlabWidM(8);
+                  setFndSlabThickCm(25);
+                  setFndRibsLenM(0);
+                  setFndRibsWidCm(30);
+                  setFndRibsDepthCm(20);
+                  setFndGrade('M300');
+                  setFndReserve(7);
                 } else if (activeTab === 'concrete') {
                   setConcLengthM(5);
                   setConcWidthM(4);
                   setConcThicknessCm(5);
                   setConcReserve(5);
+                } else if (activeTab === 'roofing') {
+                  setRoofProfileId('metal_tile_monterrey');
+                  setRoofAreaMode('by_footprint');
+                  setRoofGeometry('gable');
+                  setRoofHouseLenM(10);
+                  setRoofHouseWidM(8);
+                  setRoofOverhangCm(50);
+                  setRoofDirectAreaM2(120);
+                  setRoofPitchDeg(30);
+                  setRoofOverlapPct(12);
+                  setRoofSheetLenM(3.5);
                 } else if (activeTab === 'drywall') {
                   setDwLengthM(4.5);
                   setDwHeightM(2.7);
@@ -688,6 +883,209 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                 step={1}
                 onChange={setMasonryReserve}
               />
+            </div>
+          )}
+
+          {activeTab === 'foundation' && (
+            <div className="space-y-4">
+              <div>
+                <span className="block text-xs font-medium text-slate-700 mb-1.5">Тип фундамента</span>
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg">
+                  {(
+                    [
+                      { id: 'strip', label: 'Ленточный фундамент' },
+                      { id: 'slab', label: 'Монолитная плита' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setFndType(opt.id)}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        fndType === opt.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {fndType === 'strip' ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <NumberField
+                      id="fnd-house-len"
+                      label="Длина контура (м)"
+                      value={fndHouseLenM}
+                      min={1}
+                      step={0.5}
+                      onChange={setFndHouseLenM}
+                    />
+                    <NumberField
+                      id="fnd-house-wid"
+                      label="Ширина контура (м)"
+                      value={fndHouseWidM}
+                      min={1}
+                      step={0.5}
+                      onChange={setFndHouseWidM}
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <NumberField
+                      id="fnd-internal-len"
+                      label="Внутр. стены (м)"
+                      value={fndInternalM}
+                      min={0}
+                      step={0.5}
+                      onChange={setFndInternalM}
+                    />
+                    <NumberField
+                      id="fnd-strip-wid"
+                      label="Ширина ленты (см)"
+                      value={fndStripWidCm}
+                      min={15}
+                      max={120}
+                      step={5}
+                      onChange={setFndStripWidCm}
+                    />
+                    <NumberField
+                      id="fnd-strip-height"
+                      label="Высота ленты (см)"
+                      value={fndStripHeightCm}
+                      min={20}
+                      max={300}
+                      step={5}
+                      onChange={setFndStripHeightCm}
+                    />
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono tabular-nums bg-slate-50 border border-slate-200/80 rounded-md px-3 py-2">
+                    Периметр {foundationRes.outerPerimeterM} м + перемычки {fndInternalM} м = общая длина{' '}
+                    <span className="font-semibold text-slate-800">{foundationRes.totalLinearLengthM} м</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-3">
+                    <NumberField
+                      id="fnd-slab-len"
+                      label="Длина плиты (м)"
+                      value={fndSlabLenM}
+                      min={1}
+                      step={0.5}
+                      onChange={setFndSlabLenM}
+                    />
+                    <NumberField
+                      id="fnd-slab-wid"
+                      label="Ширина плиты (м)"
+                      value={fndSlabWidM}
+                      min={1}
+                      step={0.5}
+                      onChange={setFndSlabWidM}
+                    />
+                    <NumberField
+                      id="fnd-slab-thick"
+                      label="Толщина плиты (см)"
+                      value={fndSlabThickCm}
+                      min={10}
+                      max={80}
+                      step={5}
+                      onChange={setFndSlabThickCm}
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <NumberField
+                      id="fnd-ribs-len"
+                      label="Длина рёбер (м)"
+                      value={fndRibsLenM}
+                      min={0}
+                      step={1}
+                      onChange={setFndRibsLenM}
+                    />
+                    <NumberField
+                      id="fnd-ribs-wid"
+                      label="Ширина ребра (см)"
+                      value={fndRibsWidCm}
+                      min={15}
+                      max={80}
+                      step={5}
+                      onChange={setFndRibsWidCm}
+                    />
+                    <NumberField
+                      id="fnd-ribs-depth"
+                      label="Выступ ребра (см)"
+                      value={fndRibsDepthCm}
+                      min={0}
+                      max={80}
+                      step={5}
+                      onChange={setFndRibsDepthCm}
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label htmlFor="fnd-grade" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Марка бетона
+                </label>
+                <select
+                  id="fnd-grade"
+                  value={fndGrade}
+                  onChange={(e) => setFndGrade(e.target.value as FoundationConcreteGrade)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30 focus:border-[#C2410C]"
+                >
+                  <option value="M200">М200 (В15) — хозпостройки и лёгкие ленты</option>
+                  <option value="M250">М250 (В20) — одноэтажные дома</option>
+                  <option value="M300">М300 (В22.5) — стандарт для ИЖС 2 этажа</option>
+                  <option value="M350">М350 (В25) — тяжёлые плиты и сложные грунты</option>
+                </select>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="fnd-reserve-range" className="font-medium text-slate-700">
+                    Коэффициент запаса (5–10%)
+                  </label>
+                  <span className="font-mono tabular-nums font-semibold text-[#C2410C]">
+                    {foundationRes.reservePercentApplied}% (+{foundationRes.reserveVolumeM3} м³)
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { pct: 5, label: '5% · ровная опалубка' },
+                    { pct: 7, label: '7% · стандарт' },
+                    { pct: 10, label: '10% · в грунт / потери' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.pct}
+                      type="button"
+                      onClick={() => setFndReserve(opt.pct)}
+                      className={`py-1.5 px-2 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap ${
+                        Math.abs(fndReserve - opt.pct) < 0.25
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="fnd-reserve-range"
+                  type="range"
+                  min={5}
+                  max={10}
+                  step={0.5}
+                  value={fndReserve}
+                  onChange={(e) => setFndReserve(parseFloat(e.target.value))}
+                  className="w-full accent-[#C2410C]"
+                />
+                <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  Для самомеса: цемент ПЦ500 — {foundationRes.cementBags50kg} меш. (50 кг) · песок {foundationRes.sandM3} м³ · щебень {foundationRes.gravelM3} м³
+                </div>
+              </div>
             </div>
           )}
 
@@ -1186,6 +1584,182 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
             </div>
           )}
 
+          {activeTab === 'roofing' && (
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="roof-profile" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Кровельное покрытие (металлочерепица / профнастил)
+                </label>
+                <select
+                  id="roof-profile"
+                  value={roofProfileId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setRoofProfileId(nextId);
+                    const found = ROOFING_PROFILES.find((p) => p.id === nextId);
+                    if (found) {
+                      setRoofOverlapPct(found.defaultOverlapPercent);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30 focus:border-[#C2410C]"
+                >
+                  {ROOFING_PROFILES.map((prof) => (
+                    <option key={prof.id} value={prof.id}>
+                      {prof.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <span className="block text-xs font-medium text-slate-700 mb-1.5">Способ расчёта</span>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                    {(
+                      [
+                        { id: 'by_footprint', label: 'По габаритам' },
+                        { id: 'by_slope_area', label: 'По S скатов' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setRoofAreaMode(opt.id)}
+                        className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          roofAreaMode === opt.id
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium text-slate-700 mb-1.5">Тип крыши</span>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                    {(
+                      [
+                        { id: 'gable', label: 'Двускатная' },
+                        { id: 'single_slope', label: 'Односкатная' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setRoofGeometry(opt.id)}
+                        className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          roofGeometry === opt.id
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {roofAreaMode === 'by_footprint' ? (
+                <div className="grid grid-cols-3 gap-3">
+                  <NumberField
+                    id="roof-house-len"
+                    label="Длина дома (м)"
+                    value={roofHouseLenM}
+                    min={2}
+                    step={0.5}
+                    onChange={setRoofHouseLenM}
+                  />
+                  <NumberField
+                    id="roof-house-wid"
+                    label="Ширина дома (м)"
+                    value={roofHouseWidM}
+                    min={2}
+                    step={0.5}
+                    onChange={setRoofHouseWidM}
+                  />
+                  <NumberField
+                    id="roof-overhang"
+                    label="Свесы (см)"
+                    value={roofOverhangCm}
+                    min={0}
+                    max={150}
+                    step={5}
+                    onChange={setRoofOverhangCm}
+                  />
+                </div>
+              ) : (
+                <NumberField
+                  id="roof-direct-area"
+                  label="Суммарная площадь скатов (м²)"
+                  value={roofDirectAreaM2}
+                  min={2}
+                  step={1}
+                  onChange={setRoofDirectAreaM2}
+                />
+              )}
+
+              <div className="grid grid-cols-3 gap-3">
+                <NumberField
+                  id="roof-pitch"
+                  label="Угол наклона (°)"
+                  value={roofPitchDeg}
+                  min={5}
+                  max={65}
+                  step={1}
+                  onChange={setRoofPitchDeg}
+                />
+                <NumberField
+                  id="roof-overlap"
+                  label="Нахлёст/подрезка (%)"
+                  value={roofOverlapPct}
+                  min={0}
+                  max={35}
+                  step={1}
+                  onChange={setRoofOverlapPct}
+                />
+                <NumberField
+                  id="roof-sheet-len"
+                  label="Длина листа (м)"
+                  value={roofSheetLenM}
+                  min={1.2}
+                  max={8}
+                  step={0.25}
+                  onChange={setRoofSheetLenM}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { pct: 8, label: '8% · односкатная' },
+                    { pct: 12, label: '12% · двускатная' },
+                    { pct: 18, label: '18% · сложная / вальма' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.pct}
+                      type="button"
+                      onClick={() => setRoofOverlapPct(opt.pct)}
+                      className={`py-1 px-2.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap ${
+                        roofOverlapPct === opt.pct
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500 font-mono tabular-nums bg-slate-50 border border-slate-200/80 rounded-md px-3 py-2">
+                  Коэф. уклона 1/cos({roofingRes.pitchDeg}°) = {roofingRes.slopeFactor} · стропило {roofingRes.rafterLengthM} м · высота конька {roofingRes.ridgeHeightM} м
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Save to Estimate control */}
           <div className="pt-4 border-t border-slate-100 space-y-2.5">
             <div>
@@ -1235,6 +1809,8 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
             secondaryLabel={currentSummary.diagram.secondary}
             tertiaryLabel={currentSummary.diagram.tertiary}
             metaText={currentSummary.diagram.meta}
+            foundationType={activeTab === 'foundation' ? fndType : undefined}
+            roofGeometry={activeTab === 'roofing' ? roofGeometry : undefined}
             lightingGrid={
               activeTab === 'lighting'
                 ? {

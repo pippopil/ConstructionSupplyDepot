@@ -37,7 +37,13 @@ import {
   type HouseWallMaterial,
 } from '../utils/houseProjectPricing';
 import type { ConstructionSite, SavedEstimateBlock } from '../types/estimate';
-import { apiUrl } from '../utils/apiUrl';
+import { apiUrl, isStandaloneNativeWithoutApi } from '../utils/apiUrl';
+import {
+  decodeBase64Utf8,
+  inferProjectFileMimeType,
+  isTextProjectMime,
+  parseHouseBriefLocally,
+} from '../utils/projectFile';
 
 interface HouseProjectViewProps {
   params: HouseProjectParams;
@@ -62,6 +68,67 @@ const SAMPLE_BRIEFS = [
 ];
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_WIDTH_PX = 1600;
+const COMPRESS_THRESHOLD_BYTES = 900 * 1024;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('EMPTY_RESULT'));
+      }
+    };
+    reader.onerror = () => reject(new Error('READ_ERROR'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function optimizeImageDataUrl(dataUrl: string, mimeType: string, sizeBytes: number): Promise<{
+  dataUrl: string;
+  mimeType: string;
+  sizeBytes: number;
+}> {
+  if (sizeBytes <= COMPRESS_THRESHOLD_BYTES && mimeType === 'image/jpeg') {
+    return Promise.resolve({ dataUrl, mimeType, sizeBytes });
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxSide = Math.max(img.width, img.height);
+      if (maxSide <= MAX_IMAGE_WIDTH_PX && sizeBytes <= COMPRESS_THRESHOLD_BYTES) {
+        resolve({ dataUrl, mimeType, sizeBytes });
+        return;
+      }
+      const scale = maxSide > MAX_IMAGE_WIDTH_PX ? MAX_IMAGE_WIDTH_PX / maxSide : 1;
+      const targetW = Math.max(1, Math.round(img.width * scale));
+      const targetH = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve({ dataUrl, mimeType, sizeBytes });
+        return;
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      const outDataUrl = canvas.toDataURL('image/jpeg', 0.84);
+      const commaIdx = outDataUrl.indexOf(',');
+      const approxBytes = commaIdx !== -1 ? Math.round(((outDataUrl.length - commaIdx - 1) * 3) / 4) : sizeBytes;
+      resolve({
+        dataUrl: outDataUrl,
+        mimeType: 'image/jpeg',
+        sizeBytes: approxBytes,
+      });
+    };
+    img.onerror = () => resolve({ dataUrl, mimeType, sizeBytes });
+    img.src = dataUrl;
+  });
+}
 
 export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
   params,
@@ -114,21 +181,73 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
   const progressPercent =
     activeSteps.length > 0 ? Math.round((completedCount / activeSteps.length) * 100) : 0;
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [offlineFallbackReady, setOfflineFallbackReady] = useState(false);
+
+  const applyAnalyzedProject = (analyzed: AnalyzedHouseProject) => {
+    onSetAnalysis(analyzed);
+    const dp = analyzed.detectedParams;
+    onChangeParams({
+      ...params,
+      projectName: dp.projectName || analyzed.projectTitle || params.projectName,
+      areaM2: dp.areaM2 ?? params.areaM2,
+      floors: dp.floors ?? params.floors,
+      wallMaterial: dp.wallMaterial ?? params.wallMaterial,
+      foundationType: dp.foundationType ?? params.foundationType,
+      roofType: dp.roofType ?? params.roofType,
+      finishLevel: dp.finishLevel ?? params.finishLevel,
+    });
+  };
+
+  const runOfflineLocalCalculation = () => {
+    let textPayload = briefText.trim();
+    if (selectedFile && isTextProjectMime(selectedFile.mimeType)) {
+      try {
+        textPayload = [textPayload, decodeBase64Utf8(selectedFile.dataBase64)].filter(Boolean).join('\n');
+      } catch {
+        // Ignore UTF-8 decode issues
+      }
+    }
+    const localResult = parseHouseBriefLocally(textPayload, selectedFile?.name, params);
+    applyAnalyzedProject(localResult);
+    setAnalyzeError(null);
+    setOfflineFallbackReady(false);
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setAnalyzeError(null);
+    setOfflineFallbackReady(false);
 
     if (file.size > MAX_UPLOAD_BYTES) {
       setAnalyzeError('Файл слишком большой. Максимальный размер — 8 МБ.');
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const commaIdx = result.indexOf(',');
-      const base64 = commaIdx !== -1 ? result.slice(commaIdx + 1) : '';
+    const resolvedMime = inferProjectFileMimeType(file.name, file.type);
+    if (!resolvedMime) {
+      setAnalyzeError(
+        `Формат файла «${file.name}» не поддерживается. Загрузите PNG, JPG, WEBP, PDF или текстовую спецификацию (TXT, MD, JSON, CSV).`
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    try {
+      const rawDataUrl = await readFileAsDataUrl(file);
+      let finalDataUrl = rawDataUrl;
+      let finalMime = resolvedMime;
+      let finalSize = file.size;
+
+      if (resolvedMime.startsWith('image/')) {
+        const optimized = await optimizeImageDataUrl(rawDataUrl, resolvedMime, file.size);
+        finalDataUrl = optimized.dataUrl;
+        finalMime = optimized.mimeType;
+        finalSize = optimized.sizeBytes;
+      }
+
+      const commaIdx = finalDataUrl.indexOf(',');
+      const base64 = commaIdx !== -1 ? finalDataUrl.slice(commaIdx + 1) : '';
       if (!base64) {
         setAnalyzeError('Не удалось прочитать содержимое файла.');
         return;
@@ -136,20 +255,20 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
 
       setSelectedFile({
         name: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        sizeBytes: file.size,
+        mimeType: finalMime,
+        sizeBytes: finalSize,
         dataBase64: base64,
-        previewUrl: file.type.startsWith('image/') ? result : undefined,
+        previewUrl: finalMime.startsWith('image/') ? finalDataUrl : undefined,
       });
-    };
-    reader.onerror = () => {
+    } catch {
       setAnalyzeError('Ошибка чтения файла с устройства.');
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   const handleAnalyzeProject = async (e: React.FormEvent) => {
     e.preventDefault();
+    setOfflineFallbackReady(false);
+
     if (!selectedFile && briefText.trim().length < 10) {
       setAnalyzeError(
         'Загрузите файл проекта (планировку, PDF или спецификацию) либо введите описание будущего дома от 10 символов.'
@@ -157,13 +276,32 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
       return;
     }
 
+    // Standalone Android APK without a configured external backend URL cannot reach /api/*
+    if (isStandaloneNativeWithoutApi()) {
+      const hasTextInput =
+        briefText.trim().length >= 10 || (selectedFile !== null && isTextProjectMime(selectedFile.mimeType));
+      if (hasTextInput) {
+        runOfflineLocalCalculation();
+        return;
+      }
+      setOfflineFallbackReady(true);
+      setAnalyzeError(
+        'В автономной Android-сборке (APK) не подключён внешний сервер для ИИ-распознавания фото и PDF. Добавьте текстовое описание дома выше или рассчитайте смету и шаги по параметрам на устройстве.'
+      );
+      return;
+    }
+
     setIsAnalyzing(true);
     setAnalyzeError(null);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 120000);
 
     try {
       const resp = await fetch(apiUrl('/api/project/analyze'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           description: briefText.trim(),
           regionLabel: REGION_TIER_LABELS[params.regionTier],
@@ -177,33 +315,48 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
         }),
       });
 
-      const payload = (await resp.json()) as {
-        analysis?: AnalyzedHouseProject;
-        error?: string;
-      };
+      const rawText = await resp.text();
+      let payload: { analysis?: AnalyzedHouseProject; error?: string } | null = null;
+      if (rawText) {
+        try {
+          payload = JSON.parse(rawText) as { analysis?: AnalyzedHouseProject; error?: string };
+        } catch {
+          payload = null;
+        }
+      }
 
-      if (!resp.ok || !payload.analysis) {
-        setAnalyzeError(payload.error || 'Не удалось выполнить разбор проекта.');
+      if (!resp.ok || !payload?.analysis) {
+        if (payload?.error) {
+          setAnalyzeError(payload.error);
+        } else if (resp.status === 404) {
+          setOfflineFallbackReady(true);
+          setAnalyzeError(
+            'Сервер анализа недоступен по текущему адресу (404). В автономном APK используйте текстовое описание или расчёт по параметрам ниже.'
+          );
+        } else if (resp.status === 413) {
+          setAnalyzeError('Загруженный файл превышает допустимый размер для передачи на сервер. Попробуйте уменьшить изображение.');
+        } else if (resp.status === 502 || resp.status === 504) {
+          setAnalyzeError(
+            `Сервер анализа не успел ответить вовремя (код ${resp.status}). Повторите запрос или уменьшите размер файла.`
+          );
+        } else {
+          setAnalyzeError(`Не удалось выполнить разбор проекта (HTTP ${resp.status}).`);
+        }
         return;
       }
 
-      onSetAnalysis(payload.analysis);
-
-      // Sync detected parameters into the parametric estimator cleanly
-      const dp = payload.analysis.detectedParams;
-      onChangeParams({
-        ...params,
-        projectName: dp.projectName || payload.analysis.projectTitle || params.projectName,
-        areaM2: dp.areaM2 ?? params.areaM2,
-        floors: dp.floors ?? params.floors,
-        wallMaterial: dp.wallMaterial ?? params.wallMaterial,
-        foundationType: dp.foundationType ?? params.foundationType,
-        roofType: dp.roofType ?? params.roofType,
-        finishLevel: dp.finishLevel ?? params.finishLevel,
-      });
-    } catch {
-      setAnalyzeError('Ошибка сети при обращении к серверу анализа проекта.');
+      applyAnalyzedProject(payload.analysis);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setAnalyzeError('Превышено время ожидания ответа от сервера анализа. Повторите попытку.');
+      } else {
+        setOfflineFallbackReady(true);
+        setAnalyzeError(
+          'Нет связи с сервером анализа проекта. Проверьте интернет или выполните автономный расчёт по параметрам на устройстве.'
+        );
+      }
     } finally {
+      clearTimeout(timeoutId);
       setIsAnalyzing(false);
     }
   };
@@ -416,10 +569,21 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
             {analyzeError && (
               <div
                 role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-start gap-2"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800 space-y-2"
               >
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                <span>{analyzeError}</span>
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{analyzeError}</span>
+                </div>
+                {offlineFallbackReady && (
+                  <button
+                    type="button"
+                    onClick={runOfflineLocalCalculation}
+                    className="w-full py-1.5 px-3 rounded-md bg-white border border-red-300 hover:bg-red-100/60 text-red-900 font-semibold text-xs transition-colors"
+                  >
+                    Рассчитать смету и шаги по параметрам (офлайн)
+                  </button>
+                )}
               </div>
             )}
 

@@ -40,6 +40,8 @@
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "react": "^19.0.1",
@@ -119,31 +121,38 @@
     │   ├── lifehacksData.ts                     # 6 категорий и 10 сравнительных карточек (CONSTRUCTION_LIFEHACKS)
     │   └── materialsCatalog.ts                  # 7 категорий и 15 карточек ГОСТ/ТУ (MATERIAL_CATEGORIES, MATERIALS_CATALOG)
     ├── utils/
-    │   ├── apiUrl.ts                            # Резолвер базового URL API для Web/PWA и Capacitor APK
-    │   ├── apiUrl.test.ts                       # Юнит-тесты apiUrl (2 теста)
-    │   ├── calculators.ts                       # Инженерные формулы для 7 типов расчётов
-    │   ├── calculators.test.ts                  # Юнит-тесты калькуляторов (8 тестов)
+    │   ├── apiUrl.ts                            # Резолвер базового URL API для Web/PWA и определение автономного Capacitor APK
+    │   ├── apiUrl.test.ts                       # Юнит-тесты apiUrl (3 теста)
+    │   ├── calculators.ts                       # Инженерные формулы для 9 типов расчётов (включая фундамент и кровлю)
+    │   ├── calculators.test.ts                  # Юнит-тесты калькуляторов (12 тестов)
     │   ├── estimateExport.ts                    # Агрегация позиций, форматирование .txt, генерация имени файла и скачивание
     │   ├── estimateExport.test.ts               # Юнит-тесты экспорта сметы (3 теста)
+    │   ├── estimatePdf.ts                       # Генерация многостраничного A4 PDF (html2canvas + jsPDF в изолированном iframe)
+    │   ├── estimatePdf.test.ts                  # Юнит-тесты HTML-шаблона PDF и экранирования (2 теста)
     │   ├── houseProjectPricing.ts               # Калькулятор стоимости дома с нуля, дорожная карта и типы AI-разбора
     │   ├── houseProjectPricing.test.ts          # Юнит-тесты расчёта дома (3 теста)
+    │   ├── projectFile.ts                       # Определение MIME мобильных файлов и локальный парсер текстовых ТЗ
+    │   ├── projectFile.test.ts                  # Юнит-тесты определения MIME и локального разбора проектов (2 теста)
     │   ├── siteAnalytics.ts                     # Агрегация данных для круговой диаграммы Recharts в SitesView
     │   ├── siteAnalytics.test.ts                # Юнит-тесты аналитики объектов (2 теста)
+    │   ├── siteMap.ts                           # Проекция GPS-координат активных объектов, масштаб и расстояния (Haversine)
+    │   ├── siteMap.test.ts                      # Юнит-тесты проекции координатной карты объектов (3 теста)
     │   ├── unitConverter.ts                     # Конвертер строительных единиц (длина, площадь, объём/смеси, масса)
     │   ├── unitConverter.test.ts                # Юнит-тесты конвертера (3 теста)
     │   ├── weatherRules.ts                      # Парсер координат/адреса, коды WMO и правила бетонирования/наружных работ
     │   └── weatherRules.test.ts                 # Юнит-тесты метеоправил (4 теста)
     └── components/
-        ├── BlueprintDiagram.tsx                 # SVG-схемы конструкций и раскладки светильников с размерными линиями
-        ├── CalculatorView.tsx                   # 7-вкладочный калькулятор материалов и освещения + блок конвертера
-        ├── EstimateDrawer.tsx                   # Выдвижная панель «Моя смета» с привязкой к объектам, .txt и печатью/PDF
+        ├── BlueprintDiagram.tsx                 # SVG-схемы конструкций, фундамента, кровли и раскладки светильников
+        ├── CalculatorView.tsx                   # 9-вкладочный калькулятор материалов, фундамента, кровли и освещения + конвертер
+        ├── EstimateDrawer.tsx                   # Выдвижная панель «Моя смета» с привязкой к объектам, .txt, прямым скачиванием .pdf и печатью
         ├── EstimatePrintSheet.tsx               # Печатная A4-форма сметы (hidden print:block)
         ├── GuidesView.tsx                       # Раздел «Инструкции» с поиском, чеклистами и генерацией через Gemini
         ├── HouseProjectView.tsx                 # Раздел «Проект дома»: загрузка чертежей/PDF, AI-разбор, цена и этапы
         ├── LifehacksView.tsx                    # Раздел «Лайфхаки»: карточки сравнений и «Спросить прораба»
         ├── MaterialsReferenceView.tsx           # Раздел «Справочник» ГОСТ/ТУ с фильтром, фото и переходом в калькулятор
         ├── PWAInstallButton.tsx                 # Кнопка «Установить» (Android/Desktop/iOS) и плашка OfflineIndicator
-        ├── SitesView.tsx                        # Раздел «Объекты»: CRUD локаций, Recharts-диаграмма, погода Open-Meteo, сметы
+        ├── SitesCoordinateMap.tsx               # Интерактивная упрощённая SVG-карта активных объектов с зумом и расстояниями
+        ├── SitesView.tsx                        # Раздел «Объекты»: карта координат, CRUD локаций, Recharts-диаграмма, погода Open-Meteo, сметы
         └── UnitConverterPanel.tsx               # Интерактивный конвертер строительных величин
 ```
 
@@ -162,6 +171,7 @@
 ### Адаптивная навигация и печать (`src/App.tsx`, `src/index.css`)
 - **Десктопная шапка (`h-14`):** 3 зоны — логотип-эмблема `/icon.svg` + название «СтройБаза», горизонтальная навигация из 6 разделов (`Калькулятор`, `Проект дома`, `Инструкции`, `Лайфхаки`, `Справочник`, `Объекты`), правая группа (`PWAInstallButton` + кнопка `Моя смета (N)`).
 - **Мобильная навигация (`< md`):** вынесена в отдельную нижнюю полосу шапки в виде **сетки `grid-cols-3 gap-1`** (2 строки по 3 кнопки), чтобы все 6 вкладок полностью помещались на ширине экрана `390px` без горизонтальной прокрутки и обрезки текста.
+- **Системные отступы Android/iOS (`env(safe-area-inset-*)`):** шапка, футер и `EstimateDrawer` учитывают безопасные зоны экрана (`pt-[env(safe-area-inset-top)]`, `pb-[env(safe-area-inset-bottom)]`), исключая наложение системного статус-бара в edge-to-edge режиме Android.
 - **Печатная форма:** основной контейнер имеет `print:hidden` и классы `.no-print`, тогда как `EstimatePrintSheet` скрыт на экране (`hidden print:block`) и рендерит чистую A4-ведомость при вызове `window.print()`.
 
 ---
@@ -170,7 +180,7 @@
 
 ### 4.1. Инженерный калькулятор и конвертер (`CalculatorView.tsx`, `calculators.ts`, `BlueprintDiagram.tsx`, `UnitConverterPanel.tsx`)
 
-Калькулятор содержит **7 вкладок (`CalculatorTabId`)**, переключение которых синхронизирует ввод, SVG-чертеж `BlueprintDiagram`, сводку расчёта и добавление блока в смету (`handleAddToEstimate`):
+Калькулятор содержит **9 вкладок (`CalculatorTabId`)**, переключение которых синхронизирует ввод, SVG-чертеж `BlueprintDiagram`, сводку расчёта и добавление блока в смету (`handleAddToEstimate`):
 
 1. **`masonry` — Кирпич и блоки (`calculateMasonry`)**
    - Каталог `MASONRY_UNITS` (9 типоразмеров):
@@ -183,7 +193,14 @@
    - Для кирпича выбирается толщина кладки (`0.5` = 120 мм / 1 слой, `1` = 250 мм / 2 слоя, `1.5` = 380 мм / 3 слоя, `2` = 510 мм / 4 слоя).
    - Вычисляет: чистую площадь за вычетом проёмов, объём кладки, количество штук с запасом, поддоны, мешки клея/раствора (25 кг), погонные метры армирования (каждый 3-й ряд для блоков или каждый 4-й для кирпича; 2 нитки при толщине ≥ 200 мм).
 
-2. **`concrete` — Бетон и стяжка (`calculateConcreteOrScreed`)**
+2. **`foundation` — Бетон фундамента (`calculateFoundationConcrete`)**
+   - Отдельный специализированный модуль для расчёта бетона ленточных фундаментов и монолитных плит по габаритам и коэффициенту запаса **5–10%**:
+   - **Ленточный фундамент (`strip`):** ввод габаритов внешнего контура (`Д × Ш`), суммарной длины внутренних несущих перемычек (`internalWallsLengthM`), ширины и высоты ленты (`см`). Автоматически вычисляет периметр `2 × (Д + Ш)`, общую погонную длину ленты и чистый объём бетона.
+   - **Монолитная плита (`slab`):** ввод габаритов плиты (`Д × Ш × толщина`) и опциональных рёбер жёсткости (длина, ширина, выступ вниз).
+   - **Коэффициент запаса (`reservePercent`, жёстко ограничен диапазоном `5–10%`):** быстрые пресеты `5%` (ровная опалубка), `7%` (стандарт), `10%` (заливка в грунт/потери) и ползунок с шагом `0.5%`.
+   - **Марки бетона `М200 / М250 / М300 / М350`:** вычисляет объём с запасом, рекомендованный заказ кратно `0.5 м³`, число миксеров по `7 м³`, справочный состав для самомеса (ПЦ500 в мешках по 50 кг, песок, щебень, вода), арматуру А500С Ø12 мм и хомуты Ø8 мм, доску опалубки `25×150 мм` и техническую плёнку 200 мкм.
+
+3. **`concrete` — Бетон и стяжка (`calculateConcreteOrScreed`)**
    - Режимы: `slab` (монолитная плита), `strip_foundation` (ленточный фундамент), `screed` (стяжка пола).
    - Марки и рецептура `CONCRETE_RECIPES_PER_M3` (кг и л на 1 м³):
      - `M150`: цемент 220, песок 820, щебень 1180, вода 175
@@ -193,24 +210,30 @@
    - Для стяжки считает сухую смесь ЦПС (~1900 кг/м³) в мешках по `25 | 40 | 50` кг и демпферную ленту по периметру (`+5%`).
    - Для плиты считает 2-слойную сетку арматуры с шагом 200×200 мм (`+5%`); для ленты — 4 продольных прута Ø12 мм (`+8%`) + поперечные хомуты с шагом 400 мм.
 
-3. **`drywall` — Перегородки ГКЛ (`calculateDrywall`)**
+4. **`drywall` — Перегородки ГКЛ (`calculateDrywall`)**
    - Режимы: `partition_single` (2 слоя суммарно — по 1 с каждой стороны), `partition_double` (4 слоя), `lining` (облицовка 1 слой, без минваты).
    - Высота листа `2.5 | 3.0` м (ширина 1.2 м), шаг стоек `400 | 600` мм.
    - Вычисляет: листы ГКЛ, профили ПН 3 м и ПС 3 м, акустическую минвату (упаковки по 5.76 м²), саморезы ГКЛ (`28 шт./м²·слой`), «клопы», дюбель-гвозди, серпянку и шпаклёвку швов.
 
-4. **`finishing` — Отделка, штукатурка и покраска (`calculatePlasterAndPaint`)**
+5. **`finishing` — Отделка, штукатурка и покраска (`calculatePlasterAndPaint`)**
    - Ввод размеров комнаты (`Д × Ш × В`), проёмы, флаг включения потолка, тип штукатурки (`gypsum` — 8.5 кг/м² на 10 мм; `cement` — 16 кг/м² на 10 мм), толщина слоя, число слоёв и укрывистость краски.
    - Считает: мешки штукатурки (30 кг), 3-метровые маяки (шаг ~1.4 м), финишную шпаклёвку (1.2 кг/м²), грунтовку (0.15 л/м²) и краску в литрах.
 
-5. **`tile` — Плитка и клей (`calculateTile`)**
+6. **`tile` — Плитка и клей (`calculateTile`)**
    - Раскладка `straight` или `diagonal` (автоматически добавляет `+5%` к запасу).
    - Клей ~4.5 кг/м² (`+5%`) в мешках по 25 кг, затирка по формуле `((L+W)/(L*W)) × 8 × joint × 1.6` (`+10%`), зажимы СВП/крестики (`4 шт.` на плитку).
 
-6. **`timber` — Доска и брус (`calculateTimber`)**
+7. **`timber` — Доска и брус (`calculateTimber`)**
    - Два режима: `volume_convert` (перевод м³ ↔ шт. и обратно для любого сечения) и `joists_or_rafters` (расчёт лаг/стропил с шагом `spacingMm` и опциональной обрешёткой 25×100 мм с шагом 300 мм).
    - Дополнительно считает площадь обработки, антисептик (0.25 л/м² на 2 слоя) и крепёж.
 
-7. **`lighting` — Расчёт освещения помещения (`calculateLighting`, `ROOM_LIGHTING_PRESETS`)**
+8. **`roofing` — Кровля и скаты (`calculateRoofing`, `ROOFING_PROFILES`)**
+   - 5 профилей покрытий двух типов (`metal_tile` и `corrugated`): металлочерепица «Монтеррей» (1180/1100 мм), «Квинта / Каскад» (1150/1080 мм), профнастил С-20 (1150/1100 мм), С-21 (1051/1000 мм), НС-35 (1060/1000 мм).
+   - Два режима ввода геометрии: **«По габаритам дома» (`by_footprint`)** (длина, ширина, карнизные свесы `см`, угол ската `5–65°`, двускатная `gable` или односкатная `single_slope` кровля) и **«По площади скатов» (`by_slope_area`)** (готовая площадь скатов + угол для подбора длины стропил и высоты конька).
+   - Учитывает геометрический коэффициент ската `1 / cos(α)` и задаваемый процент продольного/подрезочного нахлёста (`overlapPercent`, быстрые пресеты 8%/12%/18%) на пару с рабочей vs полной шириной листа.
+   - Вычисляет: площадь скатов, количество листов выбранной длины (`1.2–8 м`), общую площадь закупки, рулоны гидро-ветрозащитной мембраны (по 75 м² с перехлёстом 15%), кровельные саморезы 4.8×35 мм с EPDM-шайбой (`8 шт./м² + 10%`), 2-метровые коньковые, карнизные и ветровые планки, а также объём доски обрешётки 25×100 мм (шаг 350 мм) + контробрешётки 50×50 мм.
+
+9. **`lighting` — Расчёт освещения помещения (`calculateLighting`, `ROOM_LIGHTING_PRESETS`)**
    - 8 пресетов помещений по СП 52.13330: Гостиная (150 лк), Спальня (150 лк), Кухня (200 лк), Детская (200 лк), Ванная IP44+ (150 лк), Кабинет (300 лк), Коридор (75 лк), Мастерская/гараж (300 лк).
    - Учитывает высоту потолка (`designHeight = max(0.8, H - 0.8)`), индекс помещения `i = S / (h × (L + W))`, отражение стен (`light` / `medium` / `dark`) для вычисления коэффициента использования `utilizationFactor`, коэффициент запаса `1.2`, световой поток (лм) и мощность (Вт) лампы.
    - Автоматически подбирает сбалансированную прямоугольную сетку светильников (`gridCols × gridRows`) и визуализирует её на чертеже `BlueprintDiagram`, а в смету добавляет светильники, кабель `ВВГнг-LS 3×1.5 мм²` и клеммы WAGO 221.
@@ -226,9 +249,10 @@
 ### 4.2. Проект строительства дома с нуля (`HouseProjectView.tsx`, `houseProjectPricing.ts`)
 
 Модуль объединяет **мультимодальный разбор загруженного проекта** и **параметрический калькулятор дома с пошаговой дорожной картой**:
-- **Загрузка и разбор (`POST /api/project/analyze`):**
-  - Принимает файлы до **8 МБ** в форматах `PNG, JPG, WEBP, PDF, TXT, MD, JSON, CSV` (кодируются в base64 на клиенте через `FileReader`) и/или текстовое описание пожеланий (от 10 символов). Есть 2 быстрых шаблона (`Газобетон 120 м² (1 эт.)`, `Каркасник 140 м² с мансардой`).
-  - После ответа сервера извлечённые конструктивные параметры (`areaM2`, `floors`, `wallMaterial`, `foundationType`, `roofType`, `finishLevel`) автоматически синхронизируются с параметрической формой, отображаются экспликация помещений, конструктивные решения, риски и индивидуальная дорожная карта.
+- **Загрузка и разбор (`POST /api/project/analyze` + `projectFile.ts`):**
+  - Принимает файлы до **8 МБ** в форматах `PNG, JPG, WEBP, PDF, TXT, MD, JSON, CSV` и/или текстовое описание пожеланий (от 10 символов). На клиенте (`inferProjectFileMimeType`) нормализуются мобильные MIME (`image/jpg`, пустой MIME с Android-галереи), крупные фото (> 900 КБ / > 1600 px) автоматически сжимаются через `<canvas>` в JPEG, а не-JSON ответы HTTP и таймауты обрабатываются с точной диагностикой.
+  - В автономной Android-сборке APK без заданного `VITE_API_BASE_URL` (`isStandaloneNativeWithoutApi()`) текстовые спецификации и описания разбираются детерминированно локальным парсером (`parseHouseBriefLocally`), а при загрузке фото/PDF предлагается расчёт по параметрам на устройстве в один клик. Есть 2 быстрых шаблона (`Газобетон 120 м² (1 эт.)`, `Каркасник 140 м² с мансардой`).
+  - После ответа сервера (или локального разбора) извлечённые конструктивные параметры (`areaM2`, `floors`, `wallMaterial`, `foundationType`, `roofType`, `finishLevel`) автоматически синхронизируются с параметрической формой, отображаются экспликация помещений, конструктивные решения, риски и индивидуальная дорожная карта.
 - **Параметрическая оценка (`calculateHouseCostEstimate`):**
   - Площадь `25–800 м²`, этажность `'1' | '1.5' | '2'` (коэффициенты пятна застройки `1.0 / 0.62 / 0.52`).
   - Базовые ставки:
@@ -261,8 +285,12 @@
 
 ---
 
-### 4.4. Объекты и локации, погода и аналитика (`SitesView.tsx`, `weatherRules.ts`, `siteAnalytics.ts`)
+### 4.4. Объекты и локации, карта, погода и аналитика (`SitesView.tsx`, `SitesCoordinateMap.tsx`, `siteMap.ts`, `weatherRules.ts`, `siteAnalytics.ts`)
 
+- **Упрощённая координатная карта активных объектов (`SitesCoordinateMap`, `projectSitesToMap`, `haversineDistanceKm`):**
+  - Работает 100% автономно без внешних ключей API и картографических тайлов (доступна оффлайн и в Android APK).
+  - Визуализирует все активные объекты (`stage !== 'Завершён'`, с опциональным переключателем «Завершённые») по `ConstructionSite.coordinates` на SVG-сетке (`680×290`) с косинусной поправкой широты (`cosLat`), динамической шкалой масштаба в км/м, розой ветров («С»), зумом (`0.75x–3.5x`) и перетаскиванием панорамы.
+  - Окрашивает пины по этапам стройки (`Планирование`, `Фундамент`, `Коробка и кровля`, `Отделка`, `Завершён`), выделяет активный объект пульсирующим контуром, рисует векторы и расстояния по дуге большого круга (`км`) от выбранного объекта к остальным, позволяет переключать выбранный объект кликом по пину или чипам объектов без координат.
 - **Управление объектами (`ConstructionSite`):** создание/удаление объекта, смена этапа (`Планирование`, `Фундамент`, `Коробка и кровля`, `Отделка`, `Завершён`), редактирование адреса и GPS-координат (кнопка `GPS` через `navigator.geolocation`), автосохраняемые полевые заметки, прикрепление сметы из корзины, загрузка сметы обратно в корзину, печать/PDF и экспорт `.txt`.
 - **Круговая диаграмма распределения (`Recharts` `PieChart` + `buildSiteDistributionData`):**
   - Группировка: **«По объектам»** (`by_site`) или **«По этапам»** (`by_stage`).
@@ -278,13 +306,14 @@
 
 ---
 
-### 4.5. Корзина сметы, экспорт и `localStorage` (`EstimateDrawer.tsx`, `EstimatePrintSheet.tsx`, `estimateExport.ts`, `App.tsx`)
+### 4.5. Корзина сметы, экспорт и `localStorage` (`EstimateDrawer.tsx`, `EstimatePrintSheet.tsx`, `estimateExport.ts`, `estimatePdf.ts`, `App.tsx`)
 
 - **Сводная ведомость (`aggregateEstimateLines`):** суммирует одноимённые материалы с одинаковой единицей измерения across всех участков сметы.
 - **Экспорт:**
   - Копирование форматированного текста сметы в буфер обмена.
   - Скачивание файла `.txt` (`formatEstimateAsText` + `buildEstimateFilename` + `downloadTextFile`).
-  - Печать / сохранение в **PDF** через `window.print()` и специализированный A4-шаблон `EstimatePrintSheet`.
+  - **Прямое скачивание файла `.pdf` (`exportEstimateToPdf` в `estimatePdf.ts`):** формирует чистый HTML-документ заявки для поставщика (`buildEstimatePdfHtml` со сводной ведомостью и детализацией по участкам, на явных hex-цветах без CSS-переменных `oklch` Tailwind v4), рендерит его внутри изолированного скрытого `<iframe>` через `html2canvas` (`scale: 2`, корректная кириллица) и разбивает на многостраничные A4-листы через `jsPDF` (загружаются динамически), сразу сохраняя `.pdf`.
+  - Печать через `window.print()` и специализированный A4-шаблон `EstimatePrintSheet`.
   - Привязка текущей сметы к выбранному объекту из списка `SitesView`.
 - **Ключи `localStorage` (автосохранение и офлайн-работа):**
   1. `stroybaza_estimate_v1` — активная корзина расчётов (`SavedEstimateBlock[]`)
@@ -330,14 +359,14 @@
 - `OfflineIndicator` уведомляет пользователя при потере сети (`navigator.onLine === false`), что калькулятор, справочник, проекты и сметы доступны автономно.
 
 ### Android APK и GitHub Actions (`.github/workflows/android-release.yml`)
-Workflow **«Build & Release Android APK»** запускается при push в `main`/`master`, пуше тегов `v*` или вручную (`workflow_dispatch`):
+Workflow **«Build & Release Android APK»** автоматически запускается при любом push (в любую ветку `**` при синхронизации из AI Studio или пуше тегов `v*`), а также вручную (`workflow_dispatch`), с группой `concurrency` для отмены устаревших сборок:
 1. Ставит **Node.js 24** (`actions/checkout@v6`, `actions/setup-node@v6` с `package-manager-cache: false`) и **Bun** (`oven-sh/setup-bun@v2`).
 2. Устанавливает зависимости с приоритетом `package-lock.json` → `bun.lock` (`bun install --frozen-lockfile || bun install`) → `npm install --legacy-peer-deps`.
 3. Собирает веб-бандл `npm run build` с опциональной переменной окружения `vars.VITE_API_BASE_URL` (для подключения онлайн-функций ИИ и погоды из standalone-APK к развёрнутому бэкенду).
 4. Настраивает **Java 21** (`actions/setup-java@v5`), **Android SDK** (`android-actions/setup-android@v4`), принимает лицензии и ставит `platforms;android-37` + `build-tools;37.0.0`.
-5. Генерирует и синхронизирует нативный проект (`npx cap add android` + `npx cap sync android`) с `CI: 'true'`, затем копирует `public/pwa-192x192.png` и `public/pwa-maskable-512x512.png` в `mipmap-*` каталоги Android.
+5. Генерирует и синхронизирует нативный проект (`npx cap add android` + `npx cap sync android`) с `CI: 'true'`, копирует `public/pwa-192x192.png` и `public/pwa-maskable-512x512.png` в `mipmap-*` каталоги Android и задаёт фон адаптивной иконки `#0F172A`.
 6. Собирает `app-debug.apk` (`./gradlew assembleDebug`), а в шаге `Build Signed Release APK` проверяет внутри bash-скрипта наличие всех 4 секретов (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) и при их наличии подписывает release APK (`./gradlew assembleRelease`), иначе корректно пропускает шаг (без использования `secrets.*` в `if:`, запрещённого синтаксисом GitHub Actions).
-7. Загружает артефакт `stroybaza-android-apk` (`actions/upload-artifact@v6`) и автоматически публикует **GitHub Release** (`softprops/action-gh-release@v3`).
+7. Загружает артефакт `stroybaza-android-apk` (`actions/upload-artifact@v6`) и автоматически публикует **GitHub Release** (`softprops/action-gh-release@v3`, `target_commitish: github.sha`, `make_latest: true`, `fail_on_unmatched_files: true`).
 
 ---
 
@@ -359,8 +388,11 @@ Workflow **«Build & Release Android APK»** запускается при push 
      - `calculators.ts` (+ `calculators.test.ts`)
      - `unitConverter.ts` (+ `unitConverter.test.ts`)
      - `estimateExport.ts` (+ `estimateExport.test.ts`)
+     - `estimatePdf.ts` (+ `estimatePdf.test.ts`)
      - `houseProjectPricing.ts` (+ `houseProjectPricing.test.ts`)
+     - `projectFile.ts` (+ `projectFile.test.ts`)
      - `siteAnalytics.ts` (+ `siteAnalytics.test.ts`)
+     - `siteMap.ts` (+ `siteMap.test.ts`)
      - `weatherRules.ts` (+ `weatherRules.test.ts`)
 4. **Статические базы знаний (`src/data/`)**
    - Заполнить `guidesData.ts` (6 базовых инструкций), `lifehacksData.ts` (10 карточек), `materialsCatalog.ts` (7 категорий и 15 спецификаций ГОСТ/ТУ).
@@ -368,7 +400,7 @@ Workflow **«Build & Release Android APK»** запускается при push 
    - Реализовать Express-сервер на порту `3000`: CORS для веб/Capacitor, лимиты `1mb`/`12mb`, `/api/health`, `/api/weather` (Open-Meteo), `/api/guides/generate`, `/api/advice`, `/api/materials/lookup`, `/api/project/analyze` (`responseSchema` + `generateWithRetry`), раздачу `dist/` в production и Vite middleware (`hmr: false, ws: false` + патч `/@vite/client`) в dev.
 6. **Пользовательский интерфейс (`src/hooks/`, `src/components/`, `src/App.tsx`, `src/main.tsx`)**
    - Создать `usePWAInstall.ts` и `PWAInstallButton.tsx`.
-   - Реализовать компоненты: `BlueprintDiagram.tsx`, `UnitConverterPanel.tsx`, `CalculatorView.tsx`, `HouseProjectView.tsx`, `GuidesView.tsx`, `LifehacksView.tsx`, `MaterialsReferenceView.tsx`, `SitesView.tsx`, `EstimateDrawer.tsx`, `EstimatePrintSheet.tsx`.
+   - Реализовать компоненты: `BlueprintDiagram.tsx`, `UnitConverterPanel.tsx`, `CalculatorView.tsx`, `HouseProjectView.tsx`, `GuidesView.tsx`, `LifehacksView.tsx`, `MaterialsReferenceView.tsx`, `SitesCoordinateMap.tsx`, `SitesView.tsx`, `EstimateDrawer.tsx`, `EstimatePrintSheet.tsx`.
    - Собрать состояние, 5 ключей `localStorage`, 3-зонную шапку, мобильную навигацию `grid-cols-3` и печать в `src/App.tsx`; подключить `registerSW` в `src/main.tsx`.
 7. **Мобильная упаковка Android и CI/CD**
    - Создать `capacitor.config.json`, `ANDROID_GITHUB.md` и `.github/workflows/android-release.yml`.
@@ -377,7 +409,7 @@ Workflow **«Build & Release Android APK»** запускается при push 
    # Проверка типов TypeScript
    npm run lint
 
-   # Прогон всех 25 юнит-тестов
+   # Прогон всех 37 юнит-тестов
    npx tsx --test src/utils/*.test.ts
 
    # Продакшн-сборка фронтенда + генерация Service Worker
@@ -433,3 +465,16 @@ Workflow **«Build & Release Android APK»** запускается при push 
     - Иконка `/icon.svg` встроена рядом с логотипом в верхней шапке приложения (`src/App.tsx`).
 13. **Миграция GitHub Actions на нативный Node.js 24 (`.github/workflows/android-release.yml`):**
     - Устранены предупреждения раннера об устаревании Node.js 20 и `actions/setup-java@v4`: экшены обновлены до нативных версий под Node.js 24 — `actions/checkout@v6`, `actions/setup-node@v6` (с `package-manager-cache: false`), `actions/setup-java@v5`, `android-actions/setup-android@v4`, `actions/upload-artifact@v6` и `softprops/action-gh-release@v3`.
+14. **Исправление загрузки проектов на Android и серверной обработки (`HouseProjectView.tsx`, `projectFile.ts`, `apiUrl.ts`, `server.ts`, `App.tsx`):**
+    - Добавлена нормализация мобильных MIME-типов (`image/jpg`, пустой MIME по расширению файла) и клиентское сжатие крупных фото через `<canvas>` перед отправкой, а также компактная схема ответа `/api/project/analyze` на сервере для ускорения разбора и предотвращения таймаутов.
+    - Внедрено определение автономной APK-сборки без `VITE_API_BASE_URL` (`isStandaloneNativeWithoutApi`) с локальным парсингом текстовых ТЗ (`parseHouseBriefLocally`) и безопасной обработкой HTTP-кодов/не-JSON ответов вместо общей ошибки сети.
+    - В `App.tsx` и `EstimateDrawer.tsx` добавлены системные отступы `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)`, устранившие наложение системного статус-бара Android на шапку приложения.
+15. **Автозапуск сборки APK и публикации релиза при любой синхронизации GitHub (`.github/workflows/android-release.yml`):**
+    - Триггер `on.push.branches` расширен на любую ветку (`'**'`), а публикация `Publish GitHub Release` запускается при каждом push (`github.event_name == 'push'`) с привязкой к коммиту (`target_commitish: github.sha`), флагом `make_latest: true` и `fail_on_unmatched_files: true`.
+    - Добавлена секция `concurrency` (отмена устаревших прогонов на той же ветке) и синхронизирован цвет фона адаптивной иконки Android (`#0F172A`).
+16. **Прямой экспорт сметы в PDF и калькулятор бетона фундамента (`EstimateDrawer.tsx`, `estimatePdf.ts`, `CalculatorView.tsx`, `calculators.ts`, `BlueprintDiagram.tsx`):**
+    - Установлены `jspdf` и `html2canvas`; в `EstimateDrawer` добавлена кнопка **«Скачать PDF»**, генерирующая многостраничную A4-заявку для поставщика напрямую в файл `.pdf` через изолированный скрытый `<iframe>` (без конфликтов `oklch` Tailwind v4 и с полным рендерингом кириллицы).
+    - В `CalculatorView` и `BlueprintDiagram` добавлена 8-я вкладка **«Бетон фундамента»** (`calculateFoundationConcrete`) для расчёта объёма бетона, арматуры, опалубки и миксеров по габаритам ленточных фундаментов (включая внутренние стены) и монолитных плит (с опциональными рёбрами жёсткости), а также с учётом коэффициента запаса **5–10%**.
+17. **Упрощённая карта объектов и кровельный калькулятор (`SitesCoordinateMap.tsx`, `siteMap.ts`, `SitesView.tsx`, `CalculatorView.tsx`, `calculators.ts`, `BlueprintDiagram.tsx`):**
+    - В `SitesView` встроен автономный компонент `SitesCoordinateMap` (`projectSitesToMap`, `haversineDistanceKm`): визуализация всех активных объектов по GPS-координатам `ConstructionSite.coordinates` на SVG-сетке с косинусной поправкой широты, цветовой кодировкой этапов, векторами расстояний (`км`) от выбранного объекта, зумом/панорамированием, масштабной линейкой и фильтром завершённых объектов.
+    - В `CalculatorView` и `BlueprintDiagram` добавлена 9-я вкладка **«Кровля и скаты»** (`calculateRoofing`, `ROOFING_PROFILES`): расчёт металлочерепицы («Монтеррей», «Квинта/Каскад») и профнастила (С-20, С-21, НС-35) по габаритам дома или прямой площади скатов с учётом угла наклона (`1 / cos α`), задаваемого процента нахлёста, длины листов, гидро-ветрозащитной мембраны, саморезов с EPDM-шайбой, доборных планок и пиломатериала обрешётки.
