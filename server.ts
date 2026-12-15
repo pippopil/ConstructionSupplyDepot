@@ -4,13 +4,18 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { createHash } from 'crypto';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
   SlidingWindowRateLimiter,
   TtlCache,
+  classifyGeminiError,
+  executeWithRetryAndFallback,
   normalizeCacheQuery,
   validateTextPrompt,
 } from './src/utils/serverGuards';
+import { reconcileAnalyzedAreaM2 } from './src/utils/houseGeometry';
+import { reconcileAnalyzedBudget } from './src/utils/houseProjectPricing';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -88,54 +93,140 @@ function extractJsonObject<T>(rawText: string): T | null {
 }
 
 function formatApiError(err: unknown): { status: number; message: string } {
-  const raw = err instanceof Error ? err.message : String(err);
-  if (raw === 'GEMINI_API_KEY_MISSING') {
-    return {
-      status: 503,
-      message: 'Ключ GEMINI_API_KEY не настроен на сервере. Добавьте его в настройках Secrets.',
-    };
-  }
-  if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('403') || raw.includes('400')) {
-    return {
-      status: 400,
-      message: 'Ошибка авторизации Gemini API. Проверьте ключ GEMINI_API_KEY в панели Settings > Secrets.',
-    };
-  }
-  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
-    return {
-      status: 429,
-      message: 'Превышен лимит запросов к Gemini API. Повторите попытку чуть позже.',
-    };
-  }
-  if (raw.includes('UNAVAILABLE') || raw.includes('503') || raw.includes('high demand')) {
-    return {
-      status: 503,
-      message: 'Сервис анализа временно перегружен из-за высокой нагрузки. Повторите запрос через 10–15 секунд.',
-    };
-  }
-  return {
-    status: 500,
-    message: `Не удалось получить данные из сети: ${raw}`,
-  };
+  const classified = classifyGeminiError(err);
+  return { status: classified.status, message: classified.message };
 }
 
-async function generateWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastErr = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      const isTransient = msg.includes('UNAVAILABLE') || msg.includes('503') || msg.includes('high demand');
-      if (!isTransient || attempt === maxAttempts) {
-        throw err;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1200 * attempt));
-    }
-  }
-  throw lastErr;
-}
+type ProjectAnalysisInputBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mime_type: string; data: string }
+  | { type: 'document'; mime_type: string; data: string };
+
+const PROJECT_ANALYSIS_SCHEMA = {
+  type: 'object',
+  required: [
+    'projectTitle',
+    'summary',
+    'rooms',
+    'footprintAnalysis',
+    'detectedParams',
+    'steps',
+    'approxMaterialsPriceRub',
+    'approxLaborPriceRub',
+    'approxTotalPriceRub',
+  ],
+  properties: {
+    projectTitle: { type: 'string' },
+    summary: { type: 'string' },
+    rooms: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['name', 'areaM2'],
+        properties: {
+          name: { type: 'string' },
+          areaM2: { type: 'number' },
+        },
+      },
+    },
+    footprintAnalysis: {
+      type: 'object',
+      required: ['shapeType', 'zones', 'calculationNote'],
+      properties: {
+        shapeType: {
+          type: 'string',
+          enum: ['rectangle', 'l_shape', 'u_shape', 't_shape', 'complex'],
+        },
+        grossBoundingM2: { type: 'number' },
+        zones: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['label', 'lengthM', 'widthM', 'operation'],
+            properties: {
+              label: { type: 'string' },
+              lengthM: { type: 'number' },
+              widthM: { type: 'number' },
+              operation: { type: 'string', enum: ['add', 'subtract'] },
+              floorsCount: { type: 'number' },
+            },
+          },
+        },
+        calculationNote: { type: 'string' },
+      },
+    },
+    detectedParams: {
+      type: 'object',
+      properties: {
+        areaM2: { type: 'number' },
+        shapeType: {
+          type: 'string',
+          enum: ['rectangle', 'l_shape', 'u_shape', 't_shape', 'complex'],
+        },
+        floors: { type: 'string', enum: ['1', '1.5', '2'] },
+        wallMaterial: { type: 'string', enum: ['gasblock', 'brick', 'frame', 'timber'] },
+        foundationType: { type: 'string', enum: ['slab', 'strip', 'pile_grill'] },
+        roofType: { type: 'string', enum: ['metal_tile', 'shingles', 'seam'] },
+        finishLevel: { type: 'string', enum: ['box', 'whitebox', 'turnkey'] },
+      },
+    },
+    structuralNotes: {
+      type: 'array',
+      items: { type: 'string' },
+    },
+    steps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: [
+          'stepNumber',
+          'phase',
+          'title',
+          'description',
+          'duration',
+          'materialsCostRub',
+          'laborCostRub',
+          'approxCostRub',
+        ],
+        properties: {
+          stepNumber: { type: 'integer' },
+          phase: { type: 'string' },
+          title: { type: 'string' },
+          description: { type: 'string' },
+          duration: { type: 'string' },
+          criticalNorm: { type: 'string' },
+          materialsCostRub: { type: 'number' },
+          laborCostRub: { type: 'number' },
+          approxCostRub: { type: 'number' },
+          checklist: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+      },
+    },
+    materialBreakdown: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['name', 'quantity', 'unit', 'approxCostRub'],
+        properties: {
+          name: { type: 'string' },
+          quantity: { type: 'number' },
+          unit: { type: 'string' },
+          approxCostRub: { type: 'number' },
+        },
+      },
+    },
+    approxMaterialsPriceRub: { type: 'number' },
+    approxLaborPriceRub: { type: 'number' },
+    approxTotalPriceRub: { type: 'number' },
+    risksAndTips: {
+      type: 'array',
+      items: { type: 'string' },
+    },
+  },
+} as const;
 
 function getClientIp(req: express.Request): string {
   return (req.ip || req.socket.remoteAddress || 'unknown').trim();
@@ -175,6 +266,7 @@ async function createServer() {
   const guideCache = new TtlCache<unknown>({ ttlMs: 30 * 60_000, maxEntries: 150 });
   const adviceCache = new TtlCache<unknown>({ ttlMs: 30 * 60_000, maxEntries: 150 });
   const materialCache = new TtlCache<unknown>({ ttlMs: 30 * 60_000, maxEntries: 150 });
+  const projectAnalyzeCache = new TtlCache<unknown>({ ttlMs: 30 * 60_000, maxEntries: 60 });
 
   const allowedAppOrigins = new Set([
     'https://localhost',
@@ -398,13 +490,24 @@ async function createServer() {
   "commonMistakes": ["Типичная ошибка 1 и почему её нельзя допускать", "Ошибка 2", "Ошибка 3"]
 }`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
+      const { result: response } = await executeWithRetryAndFallback({
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModel: 'gemini-3.5-flash-lite',
+        maxPrimaryAttempts: 1,
+        maxFallbackAttempts: 2,
+        baseDelayMs: 900,
+        timeoutMs: 25_000,
+        run: (model) =>
+          ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: {
+                thinkingLevel: model === 'gemini-3.5-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
+              },
+            },
+          }),
       });
 
       const text = response.text ?? '';
@@ -484,13 +587,24 @@ async function createServer() {
   "howToDoBetter": "Практический лайфхак, как сделать надёжнее и избежать брака (с цифрами: шаги, толщины, марки, крепёж)"
 }`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
+      const { result: response } = await executeWithRetryAndFallback({
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModel: 'gemini-3.5-flash-lite',
+        maxPrimaryAttempts: 1,
+        maxFallbackAttempts: 2,
+        baseDelayMs: 900,
+        timeoutMs: 25_000,
+        run: (model) =>
+          ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: {
+                thinkingLevel: model === 'gemini-3.5-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
+              },
+            },
+          }),
       });
 
       const parsed = extractJsonObject<{
@@ -569,13 +683,24 @@ async function createServer() {
   "proTip": "Практический совет по выбору и монтажу"
 }`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
+      const { result: response } = await executeWithRetryAndFallback({
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModel: 'gemini-3.5-flash-lite',
+        maxPrimaryAttempts: 1,
+        maxFallbackAttempts: 2,
+        baseDelayMs: 900,
+        timeoutMs: 25_000,
+        run: (model) =>
+          ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: {
+                thinkingLevel: model === 'gemini-3.5-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
+              },
+            },
+          }),
       });
 
       const parsed = extractJsonObject<{
@@ -709,17 +834,44 @@ async function createServer() {
       return;
     }
 
+    const projectCacheKey = createHash('sha256')
+      .update(
+        JSON.stringify({
+          schemaVersion: 2,
+          regionLabel,
+          description,
+          fileName,
+          mimeType,
+          data: base64Data,
+        })
+      )
+      .digest('hex');
+
+    const cachedProject = projectAnalyzeCache.get(projectCacheKey);
+    if (cachedProject) {
+      res.setHeader('X-Cache', 'HIT');
+      res.json(cachedProject);
+      return;
+    }
+
     try {
       const ai = getAiClient();
-      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+      const inputBlocks: ProjectAnalysisInputBlock[] = [];
 
       if (rawFile && BINARY_MIMES.has(mimeType)) {
-        parts.push({
-          inlineData: {
-            mimeType,
+        if (mimeType === 'application/pdf') {
+          inputBlocks.push({
+            type: 'document',
+            mime_type: 'application/pdf',
             data: base64Data,
-          },
-        });
+          });
+        } else {
+          inputBlocks.push({
+            type: 'image',
+            mime_type: mimeType,
+            data: base64Data,
+          });
+        }
       }
 
       const promptLines = [
@@ -739,107 +891,70 @@ async function createServer() {
       }
 
       promptLines.push(
-        'Важно: для detectedParams используй строго допустимые коды: ' +
+        'Важно по расчёту площади на сложной схеме (Г-образная, П-образная, Т-образная, ступенчатая, с нишами): ' +
+          '1) НИКОГДА не вычисляй площадь простым перемножением максимальных габаритных размеров контура (L_max × W_max), если в плане есть вырезы, углы, выступы или открытые террасы. ' +
+          '2) Сначала перечисли до 16 внутренних помещений в rooms с их площадями; открытые террасы, крыльца и навесы не включай в отапливаемую площадь дома areaM2. ' +
+          '3) В footprintAnalysis обязательно разбей план дома на отдельные неперекрывающиеся прямоугольные блоки (operation: "add") либо вычти выемки/террасы из габаритного прямоугольника (operation: "subtract"). Для разноэтажных частей (например, 2-этажный дом + 1-этажный гараж) укажи floorsCount. ' +
+          '4) detectedParams.areaM2 должен точно отражать суммарную отапливаемую площадь этажей по контуру и экспликации. ' +
+          'Для detectedParams используй строго допустимые коды: ' +
+          'shapeType ("rectangle" | "l_shape" | "u_shape" | "t_shape" | "complex"), ' +
           'floors ("1" | "1.5" | "2"), ' +
           'wallMaterial ("gasblock" | "brick" | "frame" | "timber"), ' +
           'foundationType ("slab" | "strip" | "pile_grill"), ' +
           'roofType ("metal_tile" | "shingles" | "seam"), ' +
           'finishLevel ("box" | "whitebox" | "turnkey"). ' +
-          'Сформируй компактно: до 8 ключевых помещений, 5–7 шагов строительства от подготовки участка до отделки (краткое описание 1–2 предложения, ориентир approxCostRub целым числом, длительность, норма СП/СНиП, 2–3 пункта checklist), до 8 основных материалов и 2–3 ключевых риска.'
+          'Сформируй компактно: 5–7 шагов строительства от подготовки участка до отделки. ' +
+          'Критически важно по смете: для КАЖДОГО шага ОБЯЗАТЕЛЬНО рассчитывай ОТДЕЛЬНО стоимость материалов (materialsCostRub, целое число ₽) и стоимость строительно-монтажных работ (laborCostRub, целое число ₽), так чтобы approxCostRub = materialsCostRub + laborCostRub; ' +
+          'и аналогично в корне: approxMaterialsPriceRub = сумма materialsCostRub всех шагов, approxLaborPriceRub = сумма laborCostRub всех шагов, approxTotalPriceRub = approxMaterialsPriceRub + approxLaborPriceRub. ' +
+          'Укажи длительность, норму СП/СНиП, 2–3 пункта checklist, до 8 основных материалов и 2–3 ключевых риска.'
       );
 
-      parts.push({ text: promptLines.join('\n\n') });
+      inputBlocks.push({ type: 'text', text: promptLines.join('\n\n') });
 
-      const response = await generateWithRetry(() =>
-        ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: { parts },
-          config: {
-            systemInstruction:
-              'Ты главный инженер-строитель и сметчик ИЖС. Отвечай максимально сжато, технически точно и на русском языке.',
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              required: ['projectTitle', 'summary', 'detectedParams', 'steps', 'approxTotalPriceRub'],
-              properties: {
-                projectTitle: { type: Type.STRING },
-                summary: { type: Type.STRING },
-                detectedParams: {
-                  type: Type.OBJECT,
-                  properties: {
-                    areaM2: { type: Type.NUMBER },
-                    floors: { type: Type.STRING },
-                    wallMaterial: { type: Type.STRING },
-                    foundationType: { type: Type.STRING },
-                    roofType: { type: Type.STRING },
-                    finishLevel: { type: Type.STRING },
-                  },
-                },
-                rooms: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    required: ['name', 'areaM2'],
-                    properties: {
-                      name: { type: Type.STRING },
-                      areaM2: { type: Type.NUMBER },
-                    },
-                  },
-                },
-                structuralNotes: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-                steps: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    required: ['stepNumber', 'phase', 'title', 'description', 'duration', 'approxCostRub'],
-                    properties: {
-                      stepNumber: { type: Type.INTEGER },
-                      phase: { type: Type.STRING },
-                      title: { type: Type.STRING },
-                      description: { type: Type.STRING },
-                      duration: { type: Type.STRING },
-                      criticalNorm: { type: Type.STRING },
-                      approxCostRub: { type: Type.NUMBER },
-                      checklist: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
-                      },
-                    },
-                  },
-                },
-                materialBreakdown: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    required: ['name', 'quantity', 'unit', 'approxCostRub'],
-                    properties: {
-                      name: { type: Type.STRING },
-                      quantity: { type: Type.NUMBER },
-                      unit: { type: Type.STRING },
-                      approxCostRub: { type: Type.NUMBER },
-                    },
-                  },
-                },
-                approxTotalPriceRub: { type: Type.NUMBER },
-                risksAndTips: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-              },
+      const { result: interaction, modelUsed } = await executeWithRetryAndFallback({
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModel: 'gemini-3.5-flash-lite',
+        maxPrimaryAttempts: 1,
+        maxFallbackAttempts: 2,
+        baseDelayMs: 900,
+        timeoutMs: 25_000,
+        run: (model) =>
+          ai.interactions.create({
+            model,
+            store: false,
+            system_instruction:
+              'Ты главный инженер-строитель и сметчик ИЖС. Для Г-образных, П-образных и сложных планов всегда разбивай контур на прямоугольные зоны без захвата пустого пространства. Отвечай максимально сжато, технически точно и на русском языке.',
+            generation_config: {
+              thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
             },
-          },
-        })
-      );
+            input: inputBlocks,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: PROJECT_ANALYSIS_SCHEMA,
+            },
+          }),
+      });
 
+      const rawOutputText = interaction.output_text ?? '';
       const parsed = extractJsonObject<{
         projectTitle?: string;
         summary?: string;
+        footprintAnalysis?: {
+          shapeType?: string;
+          grossBoundingM2?: number;
+          zones?: Array<{
+            label?: string;
+            lengthM?: number;
+            widthM?: number;
+            operation?: string;
+            floorsCount?: number;
+          }>;
+          calculationNote?: string;
+        };
         detectedParams?: {
           areaM2?: number;
+          shapeType?: string;
           floors?: string;
           wallMaterial?: string;
           foundationType?: string;
@@ -855,6 +970,8 @@ async function createServer() {
           description?: string;
           duration?: string;
           criticalNorm?: string;
+          materialsCostRub?: number;
+          laborCostRub?: number;
           approxCostRub?: number;
           checklist?: string[];
         }>;
@@ -864,14 +981,17 @@ async function createServer() {
           unit?: string;
           approxCostRub?: number;
         }>;
+        approxMaterialsPriceRub?: number;
+        approxLaborPriceRub?: number;
         approxTotalPriceRub?: number;
         risksAndTips?: string[];
-      }>(response.text ?? '');
+      }>(rawOutputText);
 
       if (!parsed || !Array.isArray(parsed.steps) || parsed.steps.length === 0) {
-        console.warn('[analyze] Empty or malformed response:', {
-          finishReason: response.candidates?.[0]?.finishReason,
-          preview: (response.text ?? '').slice(0, 200),
+        console.warn('[project/analyze] Empty or malformed response:', {
+          modelUsed,
+          status: interaction.status,
+          preview: rawOutputText.slice(0, 200),
         });
         res.status(502).json({
           error: 'Не удалось распознать структуру проекта. Попробуйте добавить текстовое описание или более чёткий план.',
@@ -893,18 +1013,43 @@ async function createServer() {
       const validFinishes = new Set(['box', 'whitebox', 'turnkey']);
 
       const dp = parsed.detectedParams ?? {};
-      const areaM2 =
-        typeof dp.areaM2 === 'number' && Number.isFinite(dp.areaM2)
-          ? Math.max(25, Math.min(800, Math.round(dp.areaM2)))
-          : undefined;
+      const resolvedFloors =
+        dp.floors && validFloors.has(dp.floors) ? (dp.floors as '1' | '1.5' | '2') : undefined;
 
-      const steps = parsed.steps.map((s, idx) => ({
+      const cleanedRooms = Array.isArray(parsed.rooms)
+        ? parsed.rooms
+            .filter((r) => typeof r?.name === 'string' && r.name.trim().length > 0)
+            .slice(0, 16)
+            .map((r) => ({
+              name: String(r.name).trim(),
+              areaM2: typeof r.areaM2 === 'number' && Number.isFinite(r.areaM2) ? Math.round(r.areaM2 * 10) / 10 : 0,
+            }))
+        : [];
+
+      const reconciled = reconcileAnalyzedAreaM2({
+        rawAreaM2: typeof dp.areaM2 === 'number' && Number.isFinite(dp.areaM2) ? dp.areaM2 : undefined,
+        floors: resolvedFloors ?? '1',
+        rooms: cleanedRooms,
+        footprintAnalysis: parsed.footprintAnalysis,
+      });
+
+      const areaM2 = reconciled.areaM2;
+
+      const rawSteps = parsed.steps.map((s, idx) => ({
         stepNumber: typeof s.stepNumber === 'number' && s.stepNumber > 0 ? Math.round(s.stepNumber) : idx + 1,
         phase: typeof s.phase === 'string' && s.phase.trim() ? s.phase.trim() : `Этап ${idx + 1}`,
         title: typeof s.title === 'string' && s.title.trim() ? s.title.trim() : `Шаг ${idx + 1}`,
         description: typeof s.description === 'string' ? s.description.trim() : '',
         duration: typeof s.duration === 'string' && s.duration.trim() ? s.duration.trim() : '1–2 недели',
         criticalNorm: typeof s.criticalNorm === 'string' ? s.criticalNorm.trim() : '',
+        materialsCostRub:
+          typeof s.materialsCostRub === 'number' && Number.isFinite(s.materialsCostRub) && s.materialsCostRub >= 0
+            ? Math.round(s.materialsCostRub)
+            : undefined,
+        laborCostRub:
+          typeof s.laborCostRub === 'number' && Number.isFinite(s.laborCostRub) && s.laborCostRub >= 0
+            ? Math.round(s.laborCostRub)
+            : undefined,
         approxCostRub:
           typeof s.approxCostRub === 'number' && Number.isFinite(s.approxCostRub) && s.approxCostRub >= 0
             ? Math.round(s.approxCostRub)
@@ -913,6 +1058,13 @@ async function createServer() {
           ? s.checklist.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
           : [],
       }));
+
+      const reconciledBudget = reconcileAnalyzedBudget({
+        steps: rawSteps,
+        rawMaterialsTotalRub: parsed.approxMaterialsPriceRub,
+        rawLaborTotalRub: parsed.approxLaborPriceRub,
+        rawTotalRub: parsed.approxTotalPriceRub,
+      });
 
       const materialBreakdown = Array.isArray(parsed.materialBreakdown)
         ? parsed.materialBreakdown
@@ -928,50 +1080,49 @@ async function createServer() {
             }))
         : [];
 
-      const sumStepsCost = steps.reduce((acc, s) => acc + s.approxCostRub, 0);
-      const approxTotalPriceRub =
-        typeof parsed.approxTotalPriceRub === 'number' &&
-        Number.isFinite(parsed.approxTotalPriceRub) &&
-        parsed.approxTotalPriceRub > 0
-          ? Math.round(parsed.approxTotalPriceRub)
-          : sumStepsCost;
-
-      res.json({
+      const projectPayload = {
         analysis: {
           projectTitle: resolvedProjectTitle,
           summary: (parsed.summary ?? '').trim(),
+          footprintAnalysis: reconciled.footprintAnalysis,
           detectedParams: {
             projectName: resolvedProjectTitle,
             areaM2,
-            floors: dp.floors && validFloors.has(dp.floors) ? dp.floors : undefined,
+            shapeType: reconciled.footprintAnalysis?.shapeType,
+            footprintZones:
+              reconciled.footprintAnalysis && reconciled.footprintAnalysis.zones.length > 0
+                ? reconciled.footprintAnalysis.zones
+                : undefined,
+            floors: resolvedFloors,
             wallMaterial: dp.wallMaterial && validWalls.has(dp.wallMaterial) ? dp.wallMaterial : undefined,
             foundationType:
               dp.foundationType && validFoundations.has(dp.foundationType) ? dp.foundationType : undefined,
             roofType: dp.roofType && validRoofs.has(dp.roofType) ? dp.roofType : undefined,
             finishLevel: dp.finishLevel && validFinishes.has(dp.finishLevel) ? dp.finishLevel : undefined,
           },
-          rooms: Array.isArray(parsed.rooms)
-            ? parsed.rooms
-                .filter((r) => typeof r?.name === 'string' && r.name.trim().length > 0)
-                .map((r) => ({
-                  name: String(r.name).trim(),
-                  areaM2: typeof r.areaM2 === 'number' && Number.isFinite(r.areaM2) ? Math.round(r.areaM2 * 10) / 10 : 0,
-                }))
-            : [],
+          rooms: cleanedRooms,
           structuralNotes: Array.isArray(parsed.structuralNotes)
             ? parsed.structuralNotes.filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
             : [],
-          steps,
+          steps: reconciledBudget.steps,
           materialBreakdown,
-          approxTotalPriceRub,
+          approxMaterialsPriceRub: reconciledBudget.approxMaterialsPriceRub,
+          approxLaborPriceRub: reconciledBudget.approxLaborPriceRub,
+          approxTotalPriceRub: reconciledBudget.approxTotalPriceRub,
           risksAndTips: Array.isArray(parsed.risksAndTips)
             ? parsed.risksAndTips.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
             : [],
           analyzedAt: new Date().toISOString(),
           sourceLabel: fileName || 'Текстовое описание проекта',
         },
-      });
+      };
+
+      projectAnalyzeCache.set(projectCacheKey, projectPayload);
+      res.setHeader('X-Cache', 'MISS');
+      res.setHeader('X-Model-Used', modelUsed);
+      res.json(projectPayload);
     } catch (err) {
+      console.error('[project/analyze] Error:', err instanceof Error ? err.message : err);
       const formatted = formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message });
     }

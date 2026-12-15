@@ -12,6 +12,11 @@ import {
   type HouseRoofType,
   type HouseWallMaterial,
 } from './houseProjectPricing';
+import {
+  computeCompositeFootprint,
+  parseCompositeDimensionsFromText,
+  reconcileAnalyzedAreaM2,
+} from './houseGeometry';
 
 const EXT_TO_MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -101,24 +106,30 @@ export function parseHouseBriefLocally(
     floors = '1';
   }
 
-  // Extract area (explicit m2 or LxW dimensions)
+  // Extract area (explicit total m2 OR composite multi-wing/cutout dimensions)
   let areaM2 = currentParams.areaM2;
-  const areaMatch = sourceText.match(/(\d{2,3}(?:[.,]\d)?)\s*(?:м²|м2|кв\.?\s*м)/i);
+  let explicitTotalAreaFound = false;
+  const compositeDims = parseCompositeDimensionsFromText(sourceText);
+
+  const explicitTotalMatch = sourceText.match(
+    /(?:общ\S*\s+площад\S*|площад\S*\s+дома|итого|дом)\s*[:—-]?\s*(\d{2,3}(?:[.,]\d)?)\s*(?:м²|м2|кв\.?\s*м)/i
+  );
+  const genericAreaMatch = !explicitTotalMatch && !compositeDims
+    ? sourceText.match(/(\d{2,3}(?:[.,]\d)?)\s*(?:м²|м2|кв\.?\s*м)/i)
+    : null;
+  const areaMatch = explicitTotalMatch || genericAreaMatch;
+
   if (areaMatch) {
     const parsed = Math.round(parseFloat(areaMatch[1].replace(',', '.')));
     if (parsed >= 25 && parsed <= 800) {
       areaM2 = parsed;
+      explicitTotalAreaFound = true;
     }
-  } else {
-    const dimMatch = sourceText.match(/(\d{1,2}(?:[.,]\d)?)\s*[×xх*]\s*(\d{1,2}(?:[.,]\d)?)/i);
-    if (dimMatch) {
-      const sideA = parseFloat(dimMatch[1].replace(',', '.'));
-      const sideB = parseFloat(dimMatch[2].replace(',', '.'));
-      const floorMult = floors === '2' ? 1.85 : floors === '1.5' ? 1.6 : 1.0;
-      const estimated = Math.round(sideA * sideB * floorMult);
-      if (estimated >= 25 && estimated <= 800) {
-        areaM2 = estimated;
-      }
+  } else if (compositeDims) {
+    const geom = computeCompositeFootprint(compositeDims.zones, floors);
+    if (geom.totalFloorsAreaM2 >= 25 && geom.totalFloorsAreaM2 <= 800) {
+      areaM2 = geom.totalFloorsAreaM2;
+      explicitTotalAreaFound = true;
     }
   }
 
@@ -193,6 +204,22 @@ export function parseHouseBriefLocally(
     }
   }
 
+  const reconciled = reconcileAnalyzedAreaM2({
+    rawAreaM2: explicitTotalAreaFound ? areaM2 : undefined,
+    floors,
+    rooms,
+    footprintAnalysis: compositeDims
+      ? {
+          shapeType: compositeDims.shapeType,
+          zones: compositeDims.zones,
+        }
+      : undefined,
+  });
+
+  if (reconciled.areaM2 !== undefined) {
+    areaM2 = reconciled.areaM2;
+  }
+
   const nextParams: HouseProjectParams = {
     ...currentParams,
     areaM2,
@@ -201,6 +228,11 @@ export function parseHouseBriefLocally(
     foundationType,
     roofType,
     finishLevel,
+    shapeType: reconciled.footprintAnalysis?.shapeType,
+    footprintZones:
+      reconciled.footprintAnalysis && reconciled.footprintAnalysis.zones.length > 0
+        ? reconciled.footprintAnalysis.zones
+        : undefined,
   };
 
   const estimate = calculateHouseCostEstimate(nextParams);
@@ -221,8 +253,11 @@ export function parseHouseBriefLocally(
       foundationType,
       roofType,
       finishLevel,
+      shapeType: nextParams.shapeType,
+      footprintZones: nextParams.footprintZones,
     },
-    rooms: rooms.slice(0, 8),
+    footprintAnalysis: reconciled.footprintAnalysis,
+    rooms: rooms.slice(0, 12),
     structuralNotes: [
       `Несущий контур: ${WALL_MATERIAL_LABELS[wallMaterial]}`,
       `Основание: ${FOUNDATION_LABELS[foundationType]}`,
@@ -235,6 +270,8 @@ export function parseHouseBriefLocally(
       unit: m.unit,
       approxCostRub: m.approxCostRub,
     })),
+    approxMaterialsPriceRub: estimate.materialsTotalRub,
+    approxLaborPriceRub: estimate.laborTotalRub,
     approxTotalPriceRub: estimate.totalExpectedRub,
     risksAndTips: [
       'Расчёт сформирован на устройстве по тексту и параметрам без облачного ИИ-анализа изображений.',

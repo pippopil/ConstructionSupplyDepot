@@ -133,14 +133,16 @@
     │   ├── estimatePdf.test.ts                  # Юнит-тесты HTML-шаблона PDF и экранирования (2 теста)
     │   ├── guideChecklistPdf.ts                 # Генерация печатного A4 PDF чек-листа приёмки работ по инструкции
     │   ├── guideChecklistPdf.test.ts            # Юнит-тесты HTML-шаблона чек-листа инструкции (1 тест)
-    │   ├── houseProjectPricing.ts               # Калькулятор стоимости дома с нуля, дорожная карта, План/Факт бюджет и типы AI-разбора
-    │   ├── houseProjectPricing.test.ts          # Юнит-тесты расчёта дома и План/Факт бюджета (4 теста)
+    │   ├── houseGeometry.ts                     # Геометрия составных контуров (Г/П/Т-формы, вырезы, объединение 2D-зон, сверка площади AI)
+    │   ├── houseGeometry.test.ts                # Юнит-тесты составных контуров, наложений и сверки площади (3 теста)
+    │   ├── houseProjectPricing.ts               # Раздельный расчёт материалов и работ по дому, сверка AI-бюджета, План/Факт
+    │   ├── houseProjectPricing.test.ts          # Юнит-тесты раздельного бюджета (материалы/работы), Г-формы и сверки (7 тестов)
     │   ├── photoMeasureCv.ts                    # 2D-гомография перспективы, оценка искажений и CV-детектор маркера на кадре
     │   ├── photoMeasureCv.test.ts               # Юнит-тесты гомографии, субпиксельного CV-детектора и линейной калибровки (5 тестов)
-    │   ├── projectFile.ts                       # Определение MIME мобильных файлов и локальный парсер текстовых ТЗ
-    │   ├── projectFile.test.ts                  # Юнит-тесты определения MIME и локального разбора проектов (2 теста)
-    │   ├── serverGuards.ts                      # Серверный rate limiter (скользящее окно), TTL-кэш и валидация промптов/чисел
-    │   ├── serverGuards.test.ts                 # Юнит-тесты лимитера, TTL-кэша и валидации (3 теста)
+    │   ├── projectFile.ts                       # Определение MIME мобильных файлов и локальный парсер текстовых ТЗ (включая составные габариты)
+    │   ├── projectFile.test.ts                  # Юнит-тесты определения MIME и локального разбора проектов (3 теста)
+    │   ├── serverGuards.ts                      # Серверный rate limiter, TTL-кэш, классификация ошибок и retry/fallback моделей Gemini
+    │   ├── serverGuards.test.ts                 # Юнит-тесты лимитера, TTL-кэша, валидации и retry/fallback моделей (5 тестов)
     │   ├── siteAnalytics.ts                     # Агрегация данных для круговой диаграммы Recharts в SitesView
     │   ├── siteAnalytics.test.ts                # Юнит-тесты аналитики объектов (2 теста)
     │   ├── siteMap.ts                           # Проекция GPS-координат активных объектов, масштаб и расстояния (Haversine)
@@ -269,25 +271,28 @@
 
 ---
 
-### 4.2. Проект строительства дома с нуля (`HouseProjectView.tsx`, `houseProjectPricing.ts`)
+### 4.2. Проект строительства дома с нуля (`HouseProjectView.tsx`, `houseProjectPricing.ts`, `houseGeometry.ts`)
 
-Модуль объединяет **мультимодальный разбор загруженного проекта** и **параметрический калькулятор дома с пошаговой дорожной картой**:
-- **Загрузка и разбор (`POST /api/project/analyze` + `projectFile.ts`):**
+Модуль объединяет **мультимодальный разбор загруженного проекта** и **параметрический калькулятор дома с поддержкой сложных непрямоугольных контуров**:
+- **Загрузка и разбор (`POST /api/project/analyze` + `projectFile.ts` + `houseGeometry.ts`):**
   - Принимает файлы до **8 МБ** в форматах `PNG, JPG, WEBP, PDF, TXT, MD, JSON, CSV` и/или текстовое описание пожеланий (от 10 символов). На клиенте (`inferProjectFileMimeType`) нормализуются мобильные MIME (`image/jpg`, пустой MIME с Android-галереи), крупные фото (> 900 КБ / > 1600 px) автоматически сжимаются через `<canvas>` в JPEG, а не-JSON ответы HTTP и таймауты обрабатываются с точной диагностикой.
-  - В автономной Android-сборке APK без заданного `VITE_API_BASE_URL` (`isStandaloneNativeWithoutApi()`) текстовые спецификации и описания разбираются детерминированно локальным парсером (`parseHouseBriefLocally`), а при загрузке фото/PDF предлагается расчёт по параметрам на устройстве в один клик. Есть 2 быстрых шаблона (`Газобетон 120 м² (1 эт.)`, `Каркасник 140 м² с мансардой`).
-  - После ответа сервера (или локального разбора) извлечённые конструктивные параметры (`areaM2`, `floors`, `wallMaterial`, `foundationType`, `roofType`, `finishLevel`) автоматически синхронизируются с параметрической формой, отображаются экспликация помещений, конструктивные решения, риски и индивидуальная дорожная карта.
-- **Параметрическая оценка (`calculateHouseCostEstimate`):**
-  - Площадь `25–800 м²`, этажность `'1' | '1.5' | '2'` (коэффициенты пятна застройки `1.0 / 0.62 / 0.52`).
-  - Базовые ставки:
-    - Стены (`WALL_BASE_PER_M2`): каркас `32 000`, брус `39 000`, газобетон `42 000`, кирпич `51 000` ₽/м².
-    - Фундамент (`FOUNDATION_RATE_ON_FOOTPRINT`): свайно-ростверковый `10 500`, лента `13 500`, плита `17 500` ₽/м² пятна (+ `180 000` ₽ базовые земляные/подготовительные работы).
-    - Кровля (`ROOF_RATE_ON_FOOTPRINT`): металлочерепица `8 200`, гибкая черепица `10 400`, фальц `11 800` ₽/м² кровли (`footprint × 1.32`).
-    - Комплектация (`FINISH_EXTRA_PER_M2`): `box` (0 / 0), `whitebox` (инженерка 12 500 + отделка 11 000 ₽/м²), `turnkey` (14 500 + 27 000 ₽/м²).
+  - **Точный расчёт площади непрямоугольных схем (`footprintAnalysis` + `reconcileAnalyzedAreaM2`):** AI-схема требует разбиения Г-/П-/Т-образных и ступенчатых контуров на прямоугольные блоки (`operation: "add"`) и вырезы террас/ниш (`operation: "subtract"`) до вывода итоговой площади, исключая перемножение габаритного прямоугольника `L_max × W_max` и неотапливаемых террас. Сервер и локальный парсер (`parseCompositeDimensionsFromText` для записей вроде `10×8 + 4×5` или `12×10 с вырезом 4×3`) сверяют площадь через `reconcileAnalyzedAreaM2` с суммой помещений и выводят в интерфейсе блок **«Геометрия и расчёт площади по схеме»**.
+  - В автономной Android-сборке APK без заданного `VITE_API_BASE_URL` (`isStandaloneNativeWithoutApi()`) текстовые спецификации и описания разбираются детерминированно локальным парсером (`parseHouseBriefLocally`), а при загрузке фото/PDF предлагается расчёт по параметрам на устройстве в один клик. Есть 3 быстрых шаблона (`Газобетон 120 м² (1 эт.)`, `Каркасник 140 м² с мансардой`, `Г-образный дом 10×6 + 4×5`).
+  - После ответа сервера (или локального разбора) извлечённые конструктивные параметры (`areaM2`, `shapeType`, `footprintZones`, `floors`, `wallMaterial`, `foundationType`, `roofType`, `finishLevel`) автоматически синхронизируются с параметрической формой, отображаются экспликация помещений, геометрическая разбивка по секциям, конструктивные решения, риски и индивидуальная дорожная карта.
+- **Параметрическая оценка (`calculateHouseCostEstimate` + интерактивный SVG-конфигуратор контура):**
+  - Поддерживает два режима пятна застройки: **«Прямоугольник»** и **«Сложная (Г / П / вырезы)»** с пресетами (`Г-образный`, `П-образный`, `Т-образный`, `С вырезом`), редактором секций (`Д × Ш`, сдвиг `X, Y`, `+ Участок` / `− Вырез`) и пропорциональной **SVG-схемой пятна застройки**, использующей точное 2D-объединение координатной сетки (`computeCompositeFootprint` — без двойного учёта нахлёстов крыльев).
+  - Площадь `25–800 м²`, этажность `'1' | '1.5' | '2'` (коэффициенты пятна застройки `1.0 / 0.62 / 0.52`), а для сложных форм дополнительно учитывается коэффициент сложности периметра (`perimeterComplexity`) на ленточный фундамент, наружные стены и ендовы кровли.
+  - Ставки рассчитываются **независимо для материалов и работ** (`materialsRub` + `laborRub` = `totalRub`, итог `materialsTotalRub + laborTotalRub === totalExpectedRub`):
+    - Стены (`WALL_COST_PER_M2`, ₽/м² — материалы / работы): каркас `11 200 / 6 800`, брус `14 500 / 7 800`, газобетон `13 500 / 8 200`, кирпич `17 500 / 11 500`.
+    - Фундамент (`FOUNDATION_COST_ON_FOOTPRINT`, ₽/м² пятна — материалы / работы + подготовка): свайно-ростверковый `6 500 / 4 200` (+`50k/60k`), лента `8 200 / 5 400` (+`60k/70k`), плита `11 200 / 6 400` (+`70k/80k`).
+    - Кровля (`ROOF_COST_ON_SLOPE`, ₽/м² скатов `footprint × 1.32` — материалы / работы): металлочерепица `3 900 / 2 900`, гибкая черепица `5 200 / 3 600`, фальц `5 800 / 4 400`.
+    - Окна, двери и фасад: `5 800–6 600` ₽/м² (материалы) и `2 800–3 200` ₽/м² (работы).
+    - Комплектация (`FINISH_COST_PER_M2`, ₽/м² — инженерка мат./раб. + отделка мат./раб.): `box` (`0/0`), `whitebox` (`5 500/4 500` + `4 200/4 600`), `turnkey` (`6 800/5 400` + `11 500/11 000`).
     - Региональные индексы (`REGION_MULTIPLIER`): `regional` (`×1.00`), `south_siberia` (`×1.08`), `moscow_spb` (`×1.28`).
-    - Способ строительства: `self_build` (`×1.00`, доля работ 36%) vs `contractor` (`×1.16`, доля работ 44%).
-  - Диапазон бюджета: `min = 0.9 × expected`, `max = 1.15 × expected`. Разбивка на 4–6 этапов (материалы/работы/недели) и базовые объёмы материалов (бетон, стеновой комплект, кровля, утеплитель, арматура).
+    - Способ строительства масштабирует материалы и работы раздельно: `self_build` (`×1.00 / ×1.00`) vs `contractor` (`×1.06` на логистику материалов и `×1.28` на подрядные работы).
+  - Диапазон бюджета: `min = 0.9 × expected`, `max = 1.15 × expected`. Единая сводка `buildDisplayedHouseBudgetSummary` и сверка `reconcileAnalyzedBudget` синхронизируют карточки KPI (**Общий бюджет**, **Стоимость материалов**, **Стоимость работ** с долей в %), таблицу **«Распределение бюджета по этапам»** (двухцветная шкала Материалы `#1D4ED8` + Работы `#C2410C`), график План/Факт и шаги дорожной карты, исключая расхождение между ИИ-разбором и параметрической моделью.
 - **Дорожная карта (`buildBaselineHouseRoadmap`), План/Факт бюджет (`buildHouseBudgetProgress`) и действия:**
-  - Чеклист этапов с отметкой выполнения (`completedStepMap`) и вводом фактических затрат по каждому этапу (`actualStepCosts`, сохраняется в `localStorage`).
+  - Чеклист этапов с отметкой выполнения (`completedStepMap`), раздельной сметой каждого шага (`Мат. + Раб. = Итого`) и вводом фактических затрат (`actualStepCosts`, сохраняется в `localStorage`).
   - Карточка **«Финансовый контроль (План / Факт)»** с тремя KPI (`План по шагам`, `Внесено по факту`, `Остаток сметы / Перерасход`) и накопительным графиком `AreaChart` (`Recharts`), сравнивающим плановую и фактическую кривую бюджета по шагам.
   - Кнопка **«Материалы в смету»** добавляет укрупнённую потребность в активную корзину сметы.
   - Кнопка **«Создать объект»** создаёт карточку в разделе «Объекты», подставляя геокодируемый город по умолчанию (`moscow_spb -> Москва`, `regional -> Казань`, `south_siberia -> Краснодар`) для корректной работы погодного виджета.
@@ -352,9 +357,9 @@
 
 ### CORS, лимиты, кэширование и безопасность (`serverGuards.ts`)
 - **CORS allowlist:** разрешает запросы с `https://localhost`, `http://localhost`, `capacitor://localhost`, `http://localhost:3000` и `process.env.APP_URL` — это обеспечивает работу встроенного веб-интерфейса из нативного Android APK.
-- **Rate limiting и TTL-кэш:** включён `trust proxy`, используется скользящее окно `SlidingWindowRateLimiter` (`15 req/мин` на AI-маршруты, `45 req/мин` на `/api/weather` с заголовком `Retry-After` при 429) и серверный `TtlCache` (`15 мин` для погоды, `30 мин` для `/api/guides/generate`, `/api/advice`, `/api/materials/lookup`), а также единая валидация текстовых запросов (`validateTextPrompt`).
+- **Rate limiting и TTL-кэш:** включён `trust proxy`, используется скользящее окно `SlidingWindowRateLimiter` (`15 req/мин` на AI-маршруты, `45 req/мин` на `/api/weather` с заголовком `Retry-After` при 429) и серверный `TtlCache` (`15 мин` для погоды, `30 мин` для `/api/guides/generate`, `/api/advice`, `/api/materials/lookup` и SHA-256 хэшей `/api/project/analyze`), а также единая валидация текстовых запросов (`validateTextPrompt`).
 - **Лимит тела JSON:** стандартный `1mb` для обычных маршрутов и `12mb` только для `/api/project/analyze` (для base64-чертежей и PDF до 8 МБ).
-- **Gemini клиент (`getAiClient`):** использует `GEMINI_API_KEY`, модель `gemini-4-hydrogen`, `ThinkingLevel.LOW` и `generateWithRetry` (повтор до 2 попыток с паузой при транзиентных 503 `UNAVAILABLE` / `high demand`).
+- **Gemini клиент (`getAiClient` + `executeWithRetryAndFallback`):** использует `GEMINI_API_KEY` с обязательным `User-Agent: aistudio-build`. Для разбора проектов (`/api/project/analyze`) применяется **Interactions API (`ai.interactions.create`)** со строгим `response_format` (`json` + `enum` в `detectedParams`), типизированными блоками `image` / `document` / `text` и `store: false`. При транзиентной перегрузке (`503 UNAVAILABLE`, `high demand`, `AI_TIMEOUT`) выполняются повторы с таймаутом на попытку (`25 сек`) и автоматический переключ на резервную модель **`gemini-3.5-flash-lite`** (`thinking_level: "minimal"`). Классификатор `classifyGeminiError` предотвращает ложное распознавание чисел вроде `400` внутри сообщений.
 
 ### Эндпоинты REST API
 | Метод и путь | Назначение | Параметры / тело запроса | Ответ |
@@ -364,7 +369,7 @@
 | `POST /api/guides/generate` | Генерация инструкции с веб-поиском | `{ query: string }` (3–240 символов) | `{ guide: ConstructionGuide }` |
 | `POST /api/advice` | Совет прораба с веб-поиском | `{ question: string }` (4–400 символов) | `{ advice: { recommendation, comparison, howToDoBetter }, sources }` |
 | `POST /api/materials/lookup` | Поиск характеристик материала | `{ query: string }` (2–160 символов) | `{ material: MaterialSpecItem, sources }` |
-| `POST /api/project/analyze` | Мультимодальный разбор проекта дома | `{ description?, regionLabel?, file?: { name, mimeType, dataBase64 } }` (`PNG/JPG/WEBP/PDF` через `inlineData`, `TXT/MD/JSON/CSV` декодируются в UTF-8; строгое `responseSchema`) | `{ analysis: AnalyzedHouseProject }` |
+| `POST /api/project/analyze` | Мультимодальный разбор проекта дома | `{ description?, regionLabel?, file?: { name, mimeType, dataBase64 } }` (`ai.interactions.create`, декомпозиция `footprintAnalysis` + сверка `reconcileAnalyzedAreaM2`, раздельный расчёт `materialsCostRub`/`laborCostRub` по шагам и сверка `reconcileAnalyzedBudget`; `PNG/JPG/WEBP` как `image`, `PDF` как `document`, `TXT/MD/JSON/CSV` в UTF-8; SHA-256 `TtlCache` `schemaVersion: 2` + fallback на `gemini-3.5-flash-lite`) | `{ analysis: AnalyzedHouseProject }` |
 
 ### Режим разработки (Vite middleware) и продакшн
 - В **`NODE_ENV === 'production'`** раздаётся статика из `dist/` со fallback на `dist/index.html`.
@@ -413,6 +418,7 @@ Workflow **«Build & Release Android APK»** автоматически запу
      - `estimateExport.ts` (+ `estimateExport.test.ts`)
      - `estimatePdf.ts` (+ `estimatePdf.test.ts`)
      - `guideChecklistPdf.ts` (+ `guideChecklistPdf.test.ts`)
+     - `houseGeometry.ts` (+ `houseGeometry.test.ts`)
      - `houseProjectPricing.ts` (+ `houseProjectPricing.test.ts`)
      - `photoMeasureCv.ts` (+ `photoMeasureCv.test.ts`)
      - `projectFile.ts` (+ `projectFile.test.ts`)
@@ -434,7 +440,7 @@ Workflow **«Build & Release Android APK»** автоматически запу
    # Проверка типов TypeScript
    npm run lint
 
-   # Прогон всех 52 юнит-тестов
+   # Прогон всех 61 юнит-тестов
    npx tsx --test src/utils/*.test.ts
 
    # Продакшн-сборка фронтенда + генерация Service Worker
@@ -517,4 +523,17 @@ Workflow **«Build & Release Android APK»** автоматически запу
     - Внедрён полностью автономный CV-инструмент оценки размеров стен по фотографии с одним плоским эталоном (`Лист А4`, `Лист А3`, `Банковская карта`, `Газоблок 600×250` или свой размер) и режимом 2-точечной прямой калибровки.
     - Реализованы точная 2D-гомография ($3\times 3$ матрица перспективы с оценкой искажений `assessHomographyQuality`) и чистый TypeScript CV-детектор маркеров (`detectReferenceMarkerQuad` на базе интегрального изображения, порога Отсу и упрощения выпуклой оболочки, плюс захват по клику `seedNorm`).
     - Добавлены перетаскиваемые контуры стены и проёмов (окна/двери), круглая лупа 2.5× для точной наводки на мобильных экранах, генератор тестового фото с перспективной стеной и А4, а также перенос замеров в один клик в разделы `Кирпич и блоки`, `Перегородки ГКЛ`, `Отделка и краска` и `Плитка и клей`.
+22. **Ускорение разбора проектов и защита от перегрузки серверов (`server.ts`, `serverGuards.ts`, `serverGuards.test.ts`, `HouseProjectView.tsx`):**
+    - `/api/project/analyze` переведён на Interactions API (`ai.interactions.create`, `store: false`, типизированные блоки `image`/`document`/`text`, `response_format` с `enum`-ограничениями для `detectedParams`), что сократило время разбора изображений более чем в 15 раз.
+    - Внедрены `classifyGeminiError`, `withTimeout` (таймаут на попытку 25 сек) и `executeWithRetryAndFallback`: при ошибках `503 UNAVAILABLE` / `high demand` / таймаутах запросы повторяются и автоматически переключаются на резервную модель `gemini-3.5-flash-lite` (для всех AI-эндпоинтов), а повторные запросы по идентичным проектам отдаются из SHA-256 `TtlCache`.
+23. **Точный расчёт площади непрямоугольных и составных планов домов (`houseGeometry.ts`, `houseGeometry.test.ts`, `houseProjectPricing.ts`, `projectFile.ts`, `server.ts`, `HouseProjectView.tsx`):**
+    - Создан модуль `houseGeometry.ts` с точным 2D-объединением и вычитанием прямоугольных секций на сжатой сетке (`computeCompositeFootprint`), парсером многосекционных ТЗ (`parseCompositeDimensionsFromText`) и сверкой AI-оценки с суммой помещений и зонами (`reconcileAnalyzedAreaM2`), исключающей завышение площади по внешнему габаритному прямоугольнику `L_max × W_max` на Г-/П-/Т-образных схемах и с открытыми террасами.
+    - В `/api/project/analyze` (`server.ts`) добавлена обязательная декомпозиция `footprintAnalysis` (до 16 помещений и зоны `+`/`−` до вычисления `areaM2`) и серверная сверка `reconcileAnalyzedAreaM2`.
+    - В `calculateHouseCostEstimate` (`houseProjectPricing.ts`) и `HouseProjectView.tsx` добавлен режим **«Сложная (Г / П / вырезы)»** с пресетами, редактором секций, живой SVG-схемой пятна застройки, учётом увеличенного периметра стен/фундамента и блоком **«Геометрия и расчёт площади по схеме»** в результатах ИИ-разбора.
+24. **Раздельный расчёт стоимости материалов и работ с единым итогом бюджета (`houseProjectPricing.ts`, `houseProjectPricing.test.ts`, `projectFile.ts`, `server.ts`, `HouseProjectView.tsx`):**
+    - Переработана модель оценки бюджета в `calculateHouseCostEstimate` и `buildBaselineHouseRoadmap`: стоимость материалов (`materialsRub`) и работ (`laborRub`) теперь рассчитывается по независимым ставкам и независимым коэффициентам режима строительства (`self_build` vs `contractor`), а их точная сумма формирует бюджет каждого шага, этапа и всего дома (`materialsTotalRub + laborTotalRub === totalExpectedRub`).
+    - В схему `/api/project/analyze` (`server.ts`) и локальный парсер (`projectFile.ts`) добавлены раздельные поля `approxMaterialsPriceRub`, `approxLaborPriceRub` и пошаговые `materialsCostRub`/`laborCostRub` с серверно-клиентской сверкой `reconcileAnalyzedBudget` (и версией кэша `schemaVersion: 2`).
+    - В `HouseProjectView.tsx` внедрена единая сводка `buildDisplayedHouseBudgetSummary`: отдельные карточки KPI (**Стоимость материалов** и **Стоимость работ** с долями в %) рядом с общим бюджетом, двухцветные полосы и суммы в таблице **«Распределение бюджета по этапам»** (синхронизированной с активным ИИ-разбором или параметрами), разбивка `Мат. + Раб.` в плане шагов и в заметках создаваемого объекта.
+
+
 

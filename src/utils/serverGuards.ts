@@ -113,3 +113,168 @@ export function validateTextPrompt(
   }
   return { ok: true, value: trimmed };
 }
+
+export interface ClassifiedGeminiError {
+  status: number;
+  message: string;
+  isTransient: boolean;
+  rawMessage: string;
+}
+
+function extractNumericStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const obj = err as Record<string, unknown>;
+  if (typeof obj.status === 'number' && Number.isFinite(obj.status)) return obj.status;
+  if (typeof obj.statusCode === 'number' && Number.isFinite(obj.statusCode)) return obj.statusCode;
+  if (obj.error && typeof obj.error === 'object') {
+    const nested = obj.error as Record<string, unknown>;
+    if (typeof nested.code === 'number' && Number.isFinite(nested.code)) return nested.code;
+  }
+  return undefined;
+}
+
+export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
+  const raw = err instanceof Error ? err.message : String(err);
+  const numericStatus = extractNumericStatus(err);
+
+  if (raw === 'GEMINI_API_KEY_MISSING') {
+    return {
+      status: 503,
+      message: 'Ключ GEMINI_API_KEY не настроен на сервере. Добавьте его в настройках Secrets.',
+      isTransient: false,
+      rawMessage: raw,
+    };
+  }
+
+  const isAuthError =
+    raw.includes('PERMISSION_DENIED') ||
+    raw.includes('API_KEY_INVALID') ||
+    raw.includes('INVALID_ARGUMENT') ||
+    numericStatus === 401 ||
+    numericStatus === 403 ||
+    numericStatus === 400 ||
+    /\b(status|code)["':\s=]+(400|401|403)\b/i.test(raw);
+
+  if (isAuthError) {
+    return {
+      status: 400,
+      message: 'Ошибка авторизации или параметров запроса Gemini API. Проверьте ключ GEMINI_API_KEY в Settings > Secrets.',
+      isTransient: false,
+      rawMessage: raw,
+    };
+  }
+
+  const isRateLimit =
+    raw.includes('RESOURCE_EXHAUSTED') ||
+    numericStatus === 429 ||
+    /\b(status|code)["':\s=]+429\b/i.test(raw);
+
+  if (isRateLimit) {
+    return {
+      status: 429,
+      message: 'Превышен лимит запросов к Gemini API. Повторите попытку чуть позже.',
+      isTransient: false,
+      rawMessage: raw,
+    };
+  }
+
+  const isOverloadedOrNetwork =
+    raw.includes('UNAVAILABLE') ||
+    raw.includes('AI_TIMEOUT') ||
+    /high demand|overloaded|temporarily unavailable|try again later|ECONNRESET|ETIMEDOUT|UND_ERR_/i.test(raw) ||
+    numericStatus === 502 ||
+    numericStatus === 503 ||
+    numericStatus === 504 ||
+    /\b(status|code)["':\s=]+(502|503|504)\b/i.test(raw);
+
+  if (isOverloadedOrNetwork) {
+    return {
+      status: 503,
+      message: 'Сервис анализа временно перегружен из-за высокой нагрузки. Повторите запрос через 10–15 секунд или воспользуйтесь расчётом на устройстве.',
+      isTransient: true,
+      rawMessage: raw,
+    };
+  }
+
+  return {
+    status: 500,
+    message: `Не удалось получить данные из сети: ${raw}`,
+    isTransient: false,
+    rawMessage: raw,
+  };
+}
+
+export async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label = 'AI_TIMEOUT'): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return promise;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export async function executeWithRetryAndFallback<T>(options: {
+  primaryModel: string;
+  fallbackModel?: string;
+  maxPrimaryAttempts?: number;
+  maxFallbackAttempts?: number;
+  baseDelayMs?: number;
+  timeoutMs?: number;
+  run: (model: string, attempt: number) => Promise<T>;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<{ result: T; modelUsed: string; attempts: number }> {
+  const maxPrimaryAttempts = Math.max(1, options.maxPrimaryAttempts ?? 2);
+  const maxFallbackAttempts = Math.max(1, options.maxFallbackAttempts ?? 2);
+  const baseDelayMs = Math.max(0, options.baseDelayMs ?? 1200);
+  const timeoutMs = options.timeoutMs ?? 50_000;
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  let totalAttempts = 0;
+  let lastErr: unknown;
+
+  const tryModel = async (model: string, maxAttempts: number): Promise<T | undefined> => {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      totalAttempts += 1;
+      try {
+        return await withTimeout(options.run(model, attempt), timeoutMs);
+      } catch (err) {
+        lastErr = err;
+        const classified = classifyGeminiError(err);
+        if (!classified.isTransient) {
+          throw err;
+        }
+        if (attempt < maxAttempts && baseDelayMs > 0) {
+          const jitter = Math.round(baseDelayMs * 0.2);
+          await sleep(baseDelayMs * attempt + jitter);
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const primaryRes = await tryModel(options.primaryModel, maxPrimaryAttempts);
+  if (primaryRes !== undefined) {
+    return { result: primaryRes, modelUsed: options.primaryModel, attempts: totalAttempts };
+  }
+
+  if (options.fallbackModel && options.fallbackModel !== options.primaryModel) {
+    const fallbackRes = await tryModel(options.fallbackModel, maxFallbackAttempts);
+    if (fallbackRes !== undefined) {
+      return { result: fallbackRes, modelUsed: options.fallbackModel, attempts: totalAttempts };
+    }
+  }
+
+  throw lastErr;
+}
+

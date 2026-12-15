@@ -4,6 +4,8 @@ import {
   SlidingWindowRateLimiter,
   TtlCache,
   clampFiniteNumber,
+  classifyGeminiError,
+  executeWithRetryAndFallback,
   normalizeCacheQuery,
   validateTextPrompt,
 } from './serverGuards';
@@ -70,3 +72,70 @@ test('validateTextPrompt and clampFiniteNumber sanitize dirty inputs cleanly', (
   assert.equal(clampFiniteNumber(999, 5, 10, 7), 10);
   assert.equal(clampFiniteNumber(8.5, 5, 10, 7), 8.5);
 });
+
+test('classifyGeminiError distinguishes transient overload from auth, rate limits, and generic errors', () => {
+  const missingKey = classifyGeminiError(new Error('GEMINI_API_KEY_MISSING'));
+  assert.equal(missingKey.status, 503);
+  assert.equal(missingKey.isTransient, false);
+
+  const authErr = classifyGeminiError({ status: 403, message: 'PERMISSION_DENIED' });
+  assert.equal(authErr.status, 400);
+  assert.equal(authErr.isTransient, false);
+
+  // Should NOT misclassify a numeric value like "400" inside a generic message as an API key error
+  const genericWith400 = classifyGeminiError(new Error('Unexpected response size 4000 bytes'));
+  assert.equal(genericWith400.status, 500);
+
+  const rateLimit = classifyGeminiError({ status: 429, message: 'RESOURCE_EXHAUSTED' });
+  assert.equal(rateLimit.status, 429);
+  assert.equal(rateLimit.isTransient, false);
+
+  const overloaded = classifyGeminiError(
+    new Error('{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}')
+  );
+  assert.equal(overloaded.status, 503);
+  assert.equal(overloaded.isTransient, true);
+
+  const timeoutErr = classifyGeminiError(new Error('AI_TIMEOUT'));
+  assert.equal(timeoutErr.status, 503);
+  assert.equal(timeoutErr.isTransient, true);
+});
+
+test('executeWithRetryAndFallback retries transient errors and falls back to lite model on 503', async () => {
+  const calls: string[] = [];
+  const res1 = await executeWithRetryAndFallback({
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModel: 'gemini-3.5-flash-lite',
+    maxPrimaryAttempts: 2,
+    baseDelayMs: 0,
+    sleep: async () => {},
+    run: async (model, attempt) => {
+      calls.push(`${model}:${attempt}`);
+      if (model === 'gemini-4-hydrogen') {
+        throw new Error('503 UNAVAILABLE: high demand');
+      }
+      return 'ok-from-lite';
+    },
+  });
+  assert.equal(res1.result, 'ok-from-lite');
+  assert.equal(res1.modelUsed, 'gemini-3.5-flash-lite');
+  assert.deepEqual(calls, ['gemini-4-hydrogen:1', 'gemini-4-hydrogen:2', 'gemini-3.5-flash-lite:1']);
+
+  // Non-transient error must fail fast without retrying or switching models
+  const nonTransientCalls: string[] = [];
+  await assert.rejects(
+    executeWithRetryAndFallback({
+      primaryModel: 'gemini-4-hydrogen',
+      fallbackModel: 'gemini-3.5-flash-lite',
+      maxPrimaryAttempts: 2,
+      baseDelayMs: 0,
+      sleep: async () => {},
+      run: async (model, attempt) => {
+        nonTransientCalls.push(`${model}:${attempt}`);
+        throw new Error('API_KEY_INVALID');
+      },
+    })
+  );
+  assert.deepEqual(nonTransientCalls, ['gemini-4-hydrogen:1']);
+});
+

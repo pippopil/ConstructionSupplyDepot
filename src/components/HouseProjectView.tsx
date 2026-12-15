@@ -15,6 +15,7 @@ import {
   Home,
   RotateCcw,
   TrendingUp,
+  Layers,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -34,6 +35,7 @@ import {
   EXECUTION_MODE_LABELS,
   calculateHouseCostEstimate,
   buildBaselineHouseRoadmap,
+  buildDisplayedHouseBudgetSummary,
   buildHouseBudgetProgress,
   formatRub,
   toProjectEstimateLines,
@@ -55,6 +57,13 @@ import {
   isTextProjectMime,
   parseHouseBriefLocally,
 } from '../utils/projectFile';
+import {
+  SHAPE_TYPE_LABELS,
+  computeCompositeFootprint,
+  createShapePresetZones,
+  type FootprintShapeType,
+  type FootprintZone,
+} from '../utils/houseGeometry';
 
 interface HouseProjectViewProps {
   params: HouseProjectParams;
@@ -78,7 +87,52 @@ const SAMPLE_BRIEFS = [
     label: 'Каркасник 140 м² с мансардой',
     text: 'Каркасный дом 8×9 м с жилой мансардой на свайно-ростверковом фундаменте. Утепление стен 200 мм каменной ватой, гибкая черепица, отделка под ключ.',
   },
+  {
+    label: 'Г-образный дом 10×6 + 4×5',
+    text: 'Одноэтажный Г-образный дом из газобетона на монолитной плите: основной корпус 10×6 м и тёплое крыло 4×5 м (итого 80 м² без пустот внешнего контура). Кровля из металлочерепицы, предчистовая отделка.',
+  },
 ];
+
+function resolveZonesForPreview(
+  zones: readonly FootprintZone[]
+): Array<FootprintZone & { xM: number; yM: number }> {
+  let cursorX = 0;
+  let baseWidth = 10;
+  let baseHeight = 8;
+  const resolved: Array<FootprintZone & { xM: number; yM: number }> = [];
+
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    if (typeof z.xM === 'number' && Number.isFinite(z.xM) && typeof z.yM === 'number' && Number.isFinite(z.yM)) {
+      resolved.push({ ...z, xM: z.xM, yM: z.yM });
+      if (z.operation === 'add') {
+        cursorX = Math.max(cursorX, z.xM + z.lengthM);
+        baseWidth = Math.max(baseWidth, z.xM + z.lengthM);
+        baseHeight = Math.max(baseHeight, z.yM + z.widthM);
+      }
+      continue;
+    }
+
+    if (z.operation === 'subtract') {
+      const sx = Math.max(0, baseWidth - z.lengthM);
+      const sy = Math.max(0, baseHeight - z.widthM);
+      resolved.push({ ...z, xM: sx, yM: sy });
+    } else if (i === 0) {
+      resolved.push({ ...z, xM: 0, yM: 0 });
+      cursorX = z.lengthM;
+      baseWidth = z.lengthM;
+      baseHeight = z.widthM;
+    } else {
+      const yOffset = Math.max(0, baseHeight - z.widthM);
+      resolved.push({ ...z, xM: cursorX, yM: yOffset });
+      cursorX += z.lengthM;
+      baseWidth = Math.max(baseWidth, cursorX);
+      baseHeight = Math.max(baseHeight, yOffset + z.widthM);
+    }
+  }
+
+  return resolved;
+}
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_WIDTH_PX = 1600;
@@ -169,25 +223,55 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
   const [addedToEstimate, setAddedToEstimate] = useState(false);
   const [createdSiteNotice, setCreatedSiteNotice] = useState(false);
 
+  const isCompositeMode = Boolean(
+    (params.footprintZones && params.footprintZones.length > 0) ||
+      (params.shapeType && params.shapeType !== 'rectangle')
+  );
+
+  const compositeGeom = useMemo(() => {
+    if (!params.footprintZones || params.footprintZones.length === 0) return null;
+    return computeCompositeFootprint(params.footprintZones, params.floors);
+  }, [params.footprintZones, params.floors]);
+
+  const effectiveAreaM2 =
+    compositeGeom && compositeGeom.totalFloorsAreaM2 >= 25
+      ? compositeGeom.totalFloorsAreaM2
+      : params.areaM2;
+
+  const previewZones = useMemo(
+    () => (params.footprintZones ? resolveZonesForPreview(params.footprintZones) : []),
+    [params.footprintZones]
+  );
+
   const parametricEstimate = useMemo(() => calculateHouseCostEstimate(params), [params]);
   const baselineSteps = useMemo(
     () => buildBaselineHouseRoadmap(params, parametricEstimate),
     [params, parametricEstimate]
   );
 
-  const activeSteps = analysis ? analysis.steps : baselineSteps;
+  const budgetSummary = useMemo(
+    () =>
+      buildDisplayedHouseBudgetSummary(
+        effectiveAreaM2,
+        parametricEstimate,
+        baselineSteps,
+        analysis
+      ),
+    [effectiveAreaM2, parametricEstimate, baselineSteps, analysis]
+  );
+
+  const activeSteps = budgetSummary.steps;
   const activeMaterials =
     analysis && analysis.materialBreakdown.length > 0
       ? analysis.materialBreakdown
       : parametricEstimate.estimatedMaterials;
 
-  const displayedTotalExpected =
-    analysis && analysis.approxTotalPriceRub > 0
-      ? analysis.approxTotalPriceRub
-      : parametricEstimate.totalExpectedRub;
-  const displayedMin = Math.round((displayedTotalExpected * 0.9) / 10000) * 10000;
-  const displayedMax = Math.round((displayedTotalExpected * 1.15) / 10000) * 10000;
-  const displayedPerM2 = Math.round(displayedTotalExpected / Math.max(25, params.areaM2));
+  const displayedMaterialsTotal = budgetSummary.materialsTotalRub;
+  const displayedLaborTotal = budgetSummary.laborTotalRub;
+  const displayedTotalExpected = budgetSummary.totalExpectedRub;
+  const displayedMin = budgetSummary.totalMinRub;
+  const displayedMax = budgetSummary.totalMaxRub;
+  const displayedPerM2 = budgetSummary.costPerM2Rub;
 
   const stepScopeKey = analysis ? `ai:${analysis.analyzedAt}` : 'baseline';
   const completedCount = activeSteps.filter(
@@ -206,16 +290,130 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
   const applyAnalyzedProject = (analyzed: AnalyzedHouseProject) => {
     onSetAnalysis(analyzed);
     const dp = analyzed.detectedParams;
+    const nextFloors = dp.floors ?? params.floors;
+    const nextShape = dp.shapeType ?? analyzed.footprintAnalysis?.shapeType;
+    const candidateZones = dp.footprintZones ?? analyzed.footprintAnalysis?.zones;
+    const shouldSyncZones =
+      Array.isArray(candidateZones) &&
+      candidateZones.length > 0 &&
+      ((nextShape !== undefined && nextShape !== 'rectangle') || candidateZones.length > 1);
+
+    let nextZones: FootprintZone[] | undefined = undefined;
+    let nextAreaM2 = dp.areaM2 ?? params.areaM2;
+
+    if (shouldSyncZones) {
+      const algebraicGeom = computeCompositeFootprint(candidateZones, nextFloors);
+      const positionedCandidate = resolveZonesForPreview(candidateZones);
+      const positionedGeom = computeCompositeFootprint(positionedCandidate, nextFloors);
+      const chosenZones =
+        Math.abs(positionedGeom.netFootprintM2 - algebraicGeom.netFootprintM2) <= 1
+          ? positionedCandidate
+          : candidateZones;
+      const chosenGeom =
+        chosenZones === positionedCandidate ? positionedGeom : algebraicGeom;
+
+      if (
+        chosenGeom.totalFloorsAreaM2 >= 25 &&
+        (dp.areaM2 === undefined ||
+          Math.abs(chosenGeom.totalFloorsAreaM2 - dp.areaM2) <= Math.max(5, dp.areaM2 * 0.08))
+      ) {
+        nextZones = chosenZones;
+        nextAreaM2 = dp.areaM2 ?? chosenGeom.totalFloorsAreaM2;
+      }
+    }
+
     onChangeParams({
       ...params,
       projectName: dp.projectName || analyzed.projectTitle || params.projectName,
-      areaM2: dp.areaM2 ?? params.areaM2,
-      floors: dp.floors ?? params.floors,
+      areaM2: nextAreaM2,
+      floors: nextFloors,
       wallMaterial: dp.wallMaterial ?? params.wallMaterial,
       foundationType: dp.foundationType ?? params.foundationType,
       roofType: dp.roofType ?? params.roofType,
       finishLevel: dp.finishLevel ?? params.finishLevel,
+      shapeType: nextShape ?? 'rectangle',
+      footprintZones: nextZones,
     });
+  };
+
+  const applyCompositeZones = (nextZones: FootprintZone[], nextShape?: FootprintShapeType) => {
+    const geom = computeCompositeFootprint(nextZones, params.floors);
+    onChangeParams({
+      ...params,
+      shapeType: nextShape ?? (params.shapeType && params.shapeType !== 'rectangle' ? params.shapeType : 'complex'),
+      footprintZones: nextZones,
+      areaM2: geom.totalFloorsAreaM2 >= 25 ? Math.min(800, geom.totalFloorsAreaM2) : params.areaM2,
+    });
+  };
+
+  const handleShapeModeToggle = (composite: boolean) => {
+    if (!composite) {
+      onChangeParams({
+        ...params,
+        shapeType: 'rectangle',
+        footprintZones: undefined,
+        areaM2: effectiveAreaM2,
+      });
+      return;
+    }
+    const existingZones =
+      params.footprintZones && params.footprintZones.length > 0
+        ? params.footprintZones
+        : createShapePresetZones(
+            params.shapeType && params.shapeType !== 'rectangle' ? params.shapeType : 'l_shape'
+          );
+    const targetShape: FootprintShapeType =
+      params.shapeType && params.shapeType !== 'rectangle' ? params.shapeType : 'l_shape';
+    applyCompositeZones(existingZones, targetShape);
+  };
+
+  const handleSelectShapePreset = (shape: FootprintShapeType) => {
+    const presetZones = createShapePresetZones(shape);
+    applyCompositeZones(presetZones, shape);
+  };
+
+  const handleUpdateZone = (
+    zoneId: string,
+    patch: Partial<Pick<FootprintZone, 'label' | 'lengthM' | 'widthM' | 'xM' | 'yM' | 'operation'>>
+  ) => {
+    const baseZones = resolveZonesForPreview(params.footprintZones ?? []);
+    const nextZones = baseZones.map((z) => (z.id === zoneId ? { ...z, ...patch } : z));
+    applyCompositeZones(nextZones);
+  };
+
+  const handleAddZone = (operation: 'add' | 'subtract') => {
+    const baseZones = params.footprintZones ?? [];
+    const preview = resolveZonesForPreview(baseZones);
+    const maxRight = preview.reduce((acc, z) => (z.operation === 'add' ? Math.max(acc, z.xM + z.lengthM) : acc), 0);
+    const maxBottom = preview.reduce((acc, z) => (z.operation === 'add' ? Math.max(acc, z.yM + z.widthM) : acc), 0);
+
+    const newZone: FootprintZone =
+      operation === 'add'
+        ? {
+            id: `zone-${Date.now()}`,
+            label: `Секция ${baseZones.length + 1}`,
+            lengthM: 4,
+            widthM: 5,
+            operation: 'add',
+            xM: Math.round(maxRight * 10) / 10,
+            yM: 0,
+          }
+        : {
+            id: `cut-${Date.now()}`,
+            label: 'Вырез / терраса',
+            lengthM: 3,
+            widthM: 3,
+            operation: 'subtract',
+            xM: Math.max(0, Math.round((maxRight - 3) * 10) / 10),
+            yM: Math.max(0, Math.round((maxBottom - 3) * 10) / 10),
+          };
+    applyCompositeZones([...baseZones, newZone]);
+  };
+
+  const handleRemoveZone = (zoneId: string) => {
+    const baseZones = params.footprintZones ?? [];
+    if (baseZones.length <= 1) return;
+    applyCompositeZones(baseZones.filter((z) => z.id !== zoneId));
   };
 
   const runOfflineLocalCalculation = () => {
@@ -317,7 +515,7 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
     setAnalyzeError(null);
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 120000);
+    const timeoutId = setTimeout(() => controller.abort(), 150000);
 
     try {
       const resp = await fetch(apiUrl('/api/project/analyze'), {
@@ -387,7 +585,7 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
     onAddToEstimate({
       title: analysis ? analysis.projectTitle : params.projectName || 'Проект жилого дома',
       objectTypeLabel: 'Проект дома',
-      dimensionsSummary: `${params.areaM2} м², ${params.floors} эт., ${WALL_MATERIAL_LABELS[params.wallMaterial]}`,
+      dimensionsSummary: `${effectiveAreaM2} м², ${params.floors} эт., ${WALL_MATERIAL_LABELS[params.wallMaterial]}`,
       lines: toProjectEstimateLines(activeMaterials),
     });
     setAddedToEstimate(true);
@@ -395,10 +593,10 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
   };
 
   const handleSaveAsSite = () => {
-    const title = analysis ? analysis.projectTitle : params.projectName || `Дом ${params.areaM2} м²`;
+    const title = analysis ? analysis.projectTitle : params.projectName || `Дом ${effectiveAreaM2} м²`;
     const notesParts = [
-      `Параметры: ${params.areaM2} м², ${params.floors} эт., стены — ${WALL_MATERIAL_LABELS[params.wallMaterial]}, фундамент — ${FOUNDATION_LABELS[params.foundationType]}, кровля — ${ROOF_LABELS[params.roofType]}.`,
-      `Ориентировочный бюджет: ~${formatRub(displayedTotalExpected)} (${formatRub(displayedMin)} – ${formatRub(displayedMax)}).`,
+      `Параметры: ${effectiveAreaM2} м², ${params.floors} эт., стены — ${WALL_MATERIAL_LABELS[params.wallMaterial]}, фундамент — ${FOUNDATION_LABELS[params.foundationType]}, кровля — ${ROOF_LABELS[params.roofType]}.`,
+      `Ориентировочный бюджет: ~${formatRub(displayedTotalExpected)} (материалы ${formatRub(displayedMaterialsTotal)} + работы ${formatRub(displayedLaborTotal)}; диапазон ${formatRub(displayedMin)} – ${formatRub(displayedMax)}).`,
     ];
     if (analysis?.summary) {
       notesParts.push(`Разбор проекта: ${analysis.summary}`);
@@ -420,7 +618,7 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
           id: `proj-est-${Date.now()}`,
           title: 'Укрупнённая смета по проекту дома',
           objectTypeLabel: 'Проект дома',
-          dimensionsSummary: `${params.areaM2} м², ~${formatRub(displayedTotalExpected)}`,
+          dimensionsSummary: `${effectiveAreaM2} м², ~${formatRub(displayedTotalExpected)}`,
           createdAt: new Date().toISOString(),
           lines: toProjectEstimateLines(activeMaterials),
         },
@@ -611,7 +809,7 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
                     onClick={runOfflineLocalCalculation}
                     className="w-full py-2 px-3 rounded-md bg-white border border-amber-300 hover:bg-amber-100/60 text-amber-950 font-semibold text-xs transition-colors"
                   >
-                    Рассчитать смету и шаги по параметрам (офлайн)
+                    Рассчитать смету и шаги на устройстве
                   </button>
                 )}
               </div>
@@ -656,10 +854,376 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
               />
             </div>
 
+            <div>
+              <span className="block text-xs font-medium text-slate-700 mb-1">
+                Форма пятна застройки
+              </span>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => handleShapeModeToggle(false)}
+                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors ${
+                    !isCompositeMode
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Прямоугольник
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleShapeModeToggle(true)}
+                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors ${
+                    isCompositeMode
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Сложная (Г / П / вырезы)
+                </button>
+              </div>
+            </div>
+
+            {isCompositeMode && params.footprintZones && (
+              <div
+                data-testid="composite-footprint-panel"
+                className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                    <Layers className="w-3.5 h-3.5 text-[#C2410C]" />
+                    <span>Схема контура и секции</span>
+                  </div>
+                  {params.shapeType && (
+                    <span className="text-[11px] font-medium text-slate-600">
+                      {SHAPE_TYPE_LABELS[params.shapeType]}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'l_shape', label: 'Г-образный' },
+                      { id: 'u_shape', label: 'П-образный' },
+                      { id: 't_shape', label: 'Т-образный' },
+                      { id: 'complex', label: 'С вырезом' },
+                    ] as Array<{ id: FootprintShapeType; label: string }>
+                  ).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleSelectShapePreset(preset.id)}
+                      className={`py-1.5 px-2 rounded-md border text-[11px] font-medium transition-colors ${
+                        params.shapeType === preset.id
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Proportional SVG schematic of the composite footprint */}
+                {previewZones.length > 0 && (() => {
+                  let minX = Infinity;
+                  let minY = Infinity;
+                  let maxX = -Infinity;
+                  let maxY = -Infinity;
+                  for (const z of previewZones) {
+                    minX = Math.min(minX, z.xM);
+                    minY = Math.min(minY, z.yM);
+                    maxX = Math.max(maxX, z.xM + Math.max(0.5, z.lengthM));
+                    maxY = Math.max(maxY, z.yM + Math.max(0.5, z.widthM));
+                  }
+                  const spanX = Math.max(4, maxX - minX);
+                  const spanY = Math.max(4, maxY - minY);
+                  const vbW = 300;
+                  const vbH = 170;
+                  const pad = 20;
+                  const scale = Math.min((vbW - pad * 2) / spanX, (vbH - pad * 2) / spanY);
+                  const drawW = spanX * scale;
+                  const drawH = spanY * scale;
+                  const offsetX = (vbW - drawW) / 2;
+                  const offsetY = (vbH - drawH) / 2;
+                  const toX = (m: number) => offsetX + (m - minX) * scale;
+                  const toY = (m: number) => offsetY + (m - minY) * scale;
+
+                  return (
+                    <div className="rounded-md border border-slate-200 bg-white p-2 space-y-2">
+                      <svg
+                        data-testid="composite-footprint-svg"
+                        viewBox={`0 0 ${vbW} ${vbH}`}
+                        className="w-full h-36 bg-slate-50 rounded border border-slate-100"
+                        role="img"
+                        aria-label="Схема пятна застройки"
+                      >
+                        <defs>
+                          <pattern
+                            id="cutout-hatch"
+                            width="6"
+                            height="6"
+                            patternTransform="rotate(45 0 0)"
+                            patternUnits="userSpaceOnUse"
+                          >
+                            <line x1="0" y1="0" x2="0" y2="6" stroke="#C2410C" strokeWidth="1.2" strokeOpacity="0.45" />
+                          </pattern>
+                        </defs>
+                        {/* Outer gross bounding dashed envelope */}
+                        <rect
+                          x={toX(minX)}
+                          y={toY(minY)}
+                          width={spanX * scale}
+                          height={spanY * scale}
+                          fill="none"
+                          stroke="#94A3B8"
+                          strokeWidth="1"
+                          strokeDasharray="4 3"
+                        />
+                        {previewZones
+                          .filter((z) => z.operation === 'add')
+                          .map((z) => {
+                            const rx = toX(z.xM);
+                            const ry = toY(z.yM);
+                            const rw = Math.max(2, z.lengthM * scale);
+                            const rh = Math.max(2, z.widthM * scale);
+                            return (
+                              <g key={z.id}>
+                                <rect
+                                  x={rx}
+                                  y={ry}
+                                  width={rw}
+                                  height={rh}
+                                  fill="#DBEAFE"
+                                  fillOpacity="0.88"
+                                  stroke="#1D4ED8"
+                                  strokeWidth="1.5"
+                                />
+                                {rw > 34 && rh > 18 && (
+                                  <text
+                                    x={rx + rw / 2}
+                                    y={ry + rh / 2 + 3}
+                                    textAnchor="middle"
+                                    fontSize="9"
+                                    fontWeight="600"
+                                    fill="#1E3A8A"
+                                    fontFamily="JetBrains Mono, monospace"
+                                  >
+                                    {z.lengthM}×{z.widthM} м
+                                  </text>
+                                )}
+                              </g>
+                            );
+                          })}
+                        {previewZones
+                          .filter((z) => z.operation === 'subtract')
+                          .map((z) => {
+                            const rx = toX(z.xM);
+                            const ry = toY(z.yM);
+                            const rw = Math.max(2, z.lengthM * scale);
+                            const rh = Math.max(2, z.widthM * scale);
+                            return (
+                              <g key={z.id}>
+                                <rect
+                                  x={rx}
+                                  y={ry}
+                                  width={rw}
+                                  height={rh}
+                                  fill="#FFF7ED"
+                                />
+                                <rect
+                                  x={rx}
+                                  y={ry}
+                                  width={rw}
+                                  height={rh}
+                                  fill="url(#cutout-hatch)"
+                                  stroke="#C2410C"
+                                  strokeWidth="1.4"
+                                  strokeDasharray="3 2"
+                                />
+                                {rw > 32 && rh > 16 && (
+                                  <text
+                                    x={rx + rw / 2}
+                                    y={ry + rh / 2 + 3}
+                                    textAnchor="middle"
+                                    fontSize="8.5"
+                                    fontWeight="700"
+                                    fill="#9A3412"
+                                    fontFamily="JetBrains Mono, monospace"
+                                  >
+                                    −{z.lengthM}×{z.widthM}
+                                  </text>
+                                )}
+                              </g>
+                            );
+                          })}
+                      </svg>
+
+                      {compositeGeom && (
+                        <div className="grid grid-cols-3 gap-1.5 text-center font-mono tabular-nums">
+                          <div className="rounded bg-slate-50 px-2 py-1 border border-slate-100">
+                            <div className="text-[10px] text-slate-500 font-sans">Пятно дома</div>
+                            <div className="text-xs font-bold text-slate-900">
+                              {compositeGeom.netFootprintM2} м²
+                            </div>
+                          </div>
+                          <div className="rounded bg-slate-50 px-2 py-1 border border-slate-100">
+                            <div className="text-[10px] text-slate-500 font-sans">Периметр</div>
+                            <div className="text-xs font-bold text-[#1D4ED8]">
+                              {compositeGeom.approxPerimeterM} м
+                            </div>
+                          </div>
+                          <div className="rounded bg-slate-50 px-2 py-1 border border-slate-100">
+                            <div className="text-[10px] text-slate-500 font-sans">Общая S</div>
+                            <div className="text-xs font-bold text-[#C2410C]">
+                              {compositeGeom.totalFloorsAreaM2} м²
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <div className="space-y-2">
+                  {params.footprintZones.map((zone) => (
+                    <div
+                      key={zone.id}
+                      className="rounded-md border border-slate-200 bg-white p-2.5 space-y-2"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateZone(zone.id, {
+                              operation: zone.operation === 'add' ? 'subtract' : 'add',
+                            })
+                          }
+                          title="Переключить сложение или вырез"
+                          className={`px-2 py-1 rounded text-[11px] font-bold font-mono shrink-0 ${
+                            zone.operation === 'add'
+                              ? 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
+                              : 'bg-orange-50 text-[#C2410C] border border-orange-200'
+                          }`}
+                        >
+                          {zone.operation === 'add' ? '+' : '−'}
+                        </button>
+                        <input
+                          type="text"
+                          value={zone.label}
+                          aria-label="Название секции"
+                          onChange={(e) => handleUpdateZone(zone.id, { label: e.target.value })}
+                          className="flex-1 min-w-0 rounded border border-slate-200 px-2 py-1 text-xs text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          disabled={params.footprintZones!.length <= 1}
+                          onClick={() => handleRemoveZone(zone.id)}
+                          aria-label="Удалить секцию"
+                          className="p-1 rounded text-slate-400 hover:text-red-600 disabled:opacity-30"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5">
+                        <div>
+                          <label className="block text-[10px] text-slate-500 mb-0.5">Длина (м)</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            step={0.5}
+                            value={zone.lengthM}
+                            onChange={(e) => {
+                              const v = parseFloat(e.target.value);
+                              if (Number.isFinite(v) && v >= 0.5 && v <= 50) {
+                                handleUpdateZone(zone.id, { lengthM: v });
+                              }
+                            }}
+                            className="w-full rounded border border-slate-200 px-1.5 py-1 text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-500 mb-0.5">Ширина (м)</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            step={0.5}
+                            value={zone.widthM}
+                            onChange={(e) => {
+                              const v = parseFloat(e.target.value);
+                              if (Number.isFinite(v) && v >= 0.5 && v <= 50) {
+                                handleUpdateZone(zone.id, { widthM: v });
+                              }
+                            }}
+                            className="w-full rounded border border-slate-200 px-1.5 py-1 text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-500 mb-0.5">Сдвиг X</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={50}
+                            step={0.5}
+                            value={zone.xM ?? 0}
+                            onChange={(e) => {
+                              const v = parseFloat(e.target.value);
+                              if (Number.isFinite(v) && v >= 0 && v <= 50) {
+                                handleUpdateZone(zone.id, { xM: v });
+                              }
+                            }}
+                            className="w-full rounded border border-slate-200 px-1.5 py-1 text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-500 mb-0.5">Сдвиг Y</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={50}
+                            step={0.5}
+                            value={zone.yM ?? 0}
+                            onChange={(e) => {
+                              const v = parseFloat(e.target.value);
+                              if (Number.isFinite(v) && v >= 0 && v <= 50) {
+                                handleUpdateZone(zone.id, { yM: v });
+                              }
+                            }}
+                            className="w-full rounded border border-slate-200 px-1.5 py-1 text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleAddZone('add')}
+                    className="flex-1 py-1.5 px-2.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800"
+                  >
+                    + Участок
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddZone('subtract')}
+                    className="flex-1 py-1.5 px-2.5 rounded-md border border-orange-200 bg-orange-50 hover:bg-orange-100/70 text-xs font-semibold text-[#9A3412]"
+                  >
+                    − Вырез / терраса
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3 items-end">
               <div>
                 <label htmlFor="house-area" className="block text-xs font-medium text-slate-700 mb-1">
-                  Площадь дома (м²)
+                  {isCompositeMode ? 'Площадь по схеме (м²)' : 'Площадь дома (м²)'}
                 </label>
                 <input
                   id="house-area"
@@ -667,14 +1231,20 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
                   min={25}
                   max={800}
                   step={5}
-                  value={params.areaM2}
+                  readOnly={isCompositeMode}
+                  value={effectiveAreaM2}
                   onChange={(e) => {
+                    if (isCompositeMode) return;
                     const val = parseFloat(e.target.value);
                     if (!Number.isNaN(val)) {
                       onChangeParams({ ...params, areaM2: Math.max(25, Math.min(800, val)) });
                     }
                   }}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30"
+                  className={`w-full rounded-lg border px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30 ${
+                    isCompositeMode
+                      ? 'border-slate-200 bg-slate-100 text-slate-700 cursor-not-allowed'
+                      : 'border-slate-300 text-slate-900'
+                  }`}
                 />
               </div>
 
@@ -685,7 +1255,20 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
                     <button
                       key={fl}
                       type="button"
-                      onClick={() => onChangeParams({ ...params, floors: fl })}
+                      onClick={() => {
+                        const nextGeom =
+                          params.footprintZones && params.footprintZones.length > 0
+                            ? computeCompositeFootprint(params.footprintZones, fl)
+                            : null;
+                        onChangeParams({
+                          ...params,
+                          floors: fl,
+                          areaM2:
+                            nextGeom && nextGeom.totalFloorsAreaM2 >= 25
+                              ? Math.min(800, nextGeom.totalFloorsAreaM2)
+                              : params.areaM2,
+                        });
+                      }}
                       className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
                         params.floors === fl
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -833,40 +1416,90 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
 
         {/* Right: Approximate Price Breakdown, Uploaded Project Summary, Step-by-Step Guide */}
         <div className="lg:col-span-7 space-y-5">
-          {/* Approximate Cost KPI Cards */}
-          <div
-            data-testid="house-cost-kpis"
-            className="grid grid-cols-2 sm:grid-cols-4 gap-3"
-          >
-            <div className="bg-white border border-slate-200 rounded-lg p-3.5 col-span-2 sm:col-span-2">
-              <div className="text-xs text-slate-500">
-                {analysis ? 'Ориентир бюджета (по разбору проекта)' : 'Ориентир бюджета строительства'}
+          {/* Approximate Cost KPI Cards (Materials + Labor = Total) */}
+          <div data-testid="house-cost-kpis" className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div
+                data-testid="kpi-total-cost"
+                className="bg-white border border-slate-200 rounded-lg p-3.5 col-span-2 sm:col-span-2"
+              >
+                <div className="text-xs text-slate-500">
+                  {budgetSummary.source === 'analysis'
+                    ? 'Общий бюджет (по разбору проекта)'
+                    : 'Общий бюджет строительства'}
+                </div>
+                <div className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900">
+                  ~{formatRub(displayedTotalExpected)}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                  материалы + работы · {formatRub(displayedMin)} – {formatRub(displayedMax)}
+                </div>
               </div>
-              <div className="mt-1 text-xl font-bold font-mono tabular-nums text-[#C2410C]">
-                ~{formatRub(displayedTotalExpected)}
+
+              <div className="bg-white border border-slate-200 rounded-lg p-3.5">
+                <div className="text-xs text-slate-500">Цена за м²</div>
+                <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
+                  {formatRub(displayedPerM2)}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                  на {effectiveAreaM2} м²
+                </div>
               </div>
-              <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
-                диапазон {formatRub(displayedMin)} – {formatRub(displayedMax)}
+
+              <div className="bg-white border border-slate-200 rounded-lg p-3.5">
+                <div className="text-xs text-slate-500">Ориентир срока</div>
+                <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
+                  ~{parametricEstimate.estimatedDurationMonths} мес.
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                  этапов: {activeSteps.length}
+                </div>
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-lg p-3.5">
-              <div className="text-xs text-slate-500">Цена за м²</div>
-              <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
-                {formatRub(displayedPerM2)}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div
+                data-testid="kpi-materials-cost"
+                className="bg-white border border-blue-200/80 rounded-lg p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                    <span className="w-2 h-2 rounded-xs bg-[#1D4ED8] inline-block shrink-0" />
+                    Стоимость материалов
+                  </span>
+                  <span className="text-xs font-mono tabular-nums font-semibold text-[#1D4ED8]">
+                    {budgetSummary.materialsSharePercent}%
+                  </span>
+                </div>
+                <div className="mt-1 text-lg font-bold font-mono tabular-nums text-[#1D4ED8]">
+                  ~{formatRub(displayedMaterialsTotal)}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  отдельный расчёт по материалам и доставке
+                </div>
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
-                на {params.areaM2} м²
-              </div>
-            </div>
 
-            <div className="bg-white border border-slate-200 rounded-lg p-3.5">
-              <div className="text-xs text-slate-500">Ориентир срока</div>
-              <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
-                ~{parametricEstimate.estimatedDurationMonths} мес.
-              </div>
-              <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
-                этапов: {activeSteps.length}
+              <div
+                data-testid="kpi-labor-cost"
+                className="bg-white border border-orange-200/80 rounded-lg p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                    <span className="w-2 h-2 rounded-xs bg-[#C2410C] inline-block shrink-0" />
+                    Стоимость работ
+                  </span>
+                  <span className="text-xs font-mono tabular-nums font-semibold text-[#C2410C]">
+                    {budgetSummary.laborSharePercent}%
+                  </span>
+                </div>
+                <div className="mt-1 text-lg font-bold font-mono tabular-nums text-[#C2410C]">
+                  ~{formatRub(displayedLaborTotal)}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {params.executionMode === 'contractor'
+                    ? 'подрядная компания и прорабский контроль'
+                    : 'частные бригады / хозспособ без генподряда'}
+                </div>
               </div>
             </div>
           </div>
@@ -888,6 +1521,86 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
 
               {analysis.summary && (
                 <p className="text-sm text-slate-700 leading-relaxed">{analysis.summary}</p>
+              )}
+
+              {analysis.footprintAnalysis && (
+                <div
+                  data-testid="analyzed-footprint-breakdown"
+                  className="rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                      <Layers className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
+                      <span>Геометрия и расчёт площади по схеме</span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#1D4ED8]">
+                      {SHAPE_TYPE_LABELS[analysis.footprintAnalysis.shapeType]}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono tabular-nums">
+                    <div className="rounded bg-white border border-blue-100 px-2.5 py-1.5">
+                      <div className="text-[10px] text-slate-500 font-sans">Чистое пятно</div>
+                      <div className="text-xs font-bold text-slate-900">
+                        {analysis.footprintAnalysis.netFootprintM2} м²
+                      </div>
+                    </div>
+                    {analysis.footprintAnalysis.grossBoundingM2 && (
+                      <div className="rounded bg-white border border-blue-100 px-2.5 py-1.5">
+                        <div className="text-[10px] text-slate-500 font-sans">Габарит. контур</div>
+                        <div className="text-xs font-semibold text-slate-500 line-through">
+                          {analysis.footprintAnalysis.grossBoundingM2} м²
+                        </div>
+                      </div>
+                    )}
+                    {analysis.footprintAnalysis.approxPerimeterM > 0 && (
+                      <div className="rounded bg-white border border-blue-100 px-2.5 py-1.5">
+                        <div className="text-[10px] text-slate-500 font-sans">Периметр стен</div>
+                        <div className="text-xs font-bold text-[#1D4ED8]">
+                          ~{analysis.footprintAnalysis.approxPerimeterM} м
+                        </div>
+                      </div>
+                    )}
+                    {analysis.footprintAnalysis.roomsAreaSumM2 && (
+                      <div className="rounded bg-white border border-blue-100 px-2.5 py-1.5">
+                        <div className="text-[10px] text-slate-500 font-sans">По помещениям</div>
+                        <div className="text-xs font-bold text-slate-900">
+                          {analysis.footprintAnalysis.roomsAreaSumM2} м²
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {analysis.footprintAnalysis.zones.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {analysis.footprintAnalysis.zones.map((z) => (
+                        <span
+                          key={z.id}
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-mono tabular-nums ${
+                            z.operation === 'subtract'
+                              ? 'border-orange-200 bg-orange-50 text-[#9A3412]'
+                              : 'border-blue-200 bg-white text-slate-800'
+                          }`}
+                        >
+                          <span className="font-bold">{z.operation === 'subtract' ? '−' : '+'}</span>
+                          <span className="font-sans">{z.label}:</span>
+                          <span>
+                            {z.lengthM}×{z.widthM} м
+                          </span>
+                          {z.floorsCount && z.floorsCount !== 1 && (
+                            <span className="text-slate-500">({z.floorsCount} эт.)</span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {analysis.footprintAnalysis.calculationNote && (
+                    <p className="text-[11px] text-slate-700 leading-relaxed">
+                      {analysis.footprintAnalysis.calculationNote}
+                    </p>
+                  )}
+                </div>
               )}
 
               {analysis.rooms.length > 0 && (
@@ -940,40 +1653,77 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
             </div>
           )}
 
-          {/* Parametric Stage Cost Table */}
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-900">
-                Распределение цены по укрупнённым этапам
-              </h3>
-              <span className="text-xs text-slate-500 font-mono tabular-nums">
-                Материалы {formatRub(parametricEstimate.materialsTotalRub)} · Работы {formatRub(parametricEstimate.laborTotalRub)}
-              </span>
+          {/* Stage Cost Breakdown (Materials + Works = Total) */}
+          <div
+            data-testid="house-stage-breakdown"
+            className="bg-white border border-slate-200 rounded-lg overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Распределение бюджета по этапам
+                </h3>
+                <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-[#1D4ED8] inline-block" />
+                    Материалы
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-[#C2410C] inline-block" />
+                    Работы
+                  </span>
+                </div>
+              </div>
+              <div className="text-xs text-slate-600 font-mono tabular-nums">
+                Материалы {formatRub(displayedMaterialsTotal)} + Работы {formatRub(displayedLaborTotal)} ={' '}
+                <span className="font-bold text-slate-900">{formatRub(displayedTotalExpected)}</span>
+              </div>
             </div>
             <div className="divide-y divide-slate-100">
-              {parametricEstimate.stages.map((stage) => (
-                <div key={stage.id} className="px-4 py-3 space-y-1.5">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <div className="text-sm font-semibold text-slate-900">{stage.title}</div>
-                    <div className="font-mono tabular-nums text-sm font-bold text-slate-900 whitespace-nowrap shrink-0">
-                      {formatRub(stage.totalRub)}{' '}
-                      <span className="text-xs font-normal text-slate-500">({stage.sharePercent}%)</span>
+              {budgetSummary.stages.map((stage) => {
+                const matRatioInStage =
+                  stage.totalRub > 0 ? Math.round((stage.materialsRub / stage.totalRub) * 100) : 55;
+                return (
+                  <div key={stage.id} className="px-4 py-3 space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <div className="text-sm font-semibold text-slate-900">{stage.title}</div>
+                      <div className="font-mono tabular-nums text-sm font-bold text-slate-900 whitespace-nowrap shrink-0">
+                        {formatRub(stage.totalRub)}{' '}
+                        <span className="text-xs font-normal text-slate-500">({stage.sharePercent}%)</span>
+                      </div>
+                    </div>
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full flex overflow-hidden rounded-full"
+                        style={{ width: `${Math.min(100, Math.max(4, stage.sharePercent))}%` }}
+                      >
+                        <div
+                          className="h-full bg-[#1D4ED8]"
+                          style={{ width: `${matRatioInStage}%` }}
+                        />
+                        <div
+                          className="h-full bg-[#C2410C]"
+                          style={{ width: `${Math.max(0, 100 - matRatioInStage)}%` }}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                      <span className="text-slate-600">
+                        <span className="text-[#1D4ED8] font-medium">
+                          Материалы: {formatRub(stage.materialsRub)}
+                        </span>
+                        {' · '}
+                        <span className="text-[#C2410C] font-medium">
+                          Работы: {formatRub(stage.laborRub)}
+                        </span>
+                      </span>
+                      {stage.durationWeeks > 0 && (
+                        <span className="text-slate-500">~{stage.durationWeeks} нед.</span>
+                      )}
                     </div>
                   </div>
-                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#C2410C]"
-                      style={{ width: `${Math.min(100, Math.max(4, stage.sharePercent))}%` }}
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 font-mono tabular-nums">
-                    <span>
-                      Материалы: {formatRub(stage.materialsRub)} · Работы: {formatRub(stage.laborRub)}
-                    </span>
-                    <span>~{stage.durationWeeks} нед.</span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -1011,6 +1761,9 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
                 <div className="text-[11px] text-slate-500">План по шагам</div>
                 <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-slate-900 mt-0.5">
                   {formatRub(budgetProgress.plannedTotalRub)}
+                </div>
+                <div className="text-[10px] font-mono tabular-nums text-slate-500 mt-0.5">
+                  мат. {formatRub(displayedMaterialsTotal)} + раб. {formatRub(displayedLaborTotal)}
                 </div>
               </div>
               <div className="rounded-md bg-slate-50 border border-slate-200 px-3 py-2">
@@ -1147,11 +1900,25 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-2 pl-6.5 sm:pl-0 shrink-0">
+                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 pl-6.5 sm:pl-0 shrink-0">
                         {step.approxCostRub > 0 && (
-                          <span className="font-mono tabular-nums text-xs font-semibold text-[#C2410C] whitespace-nowrap">
-                            ~{formatRub(step.approxCostRub)}
-                          </span>
+                          <div className="text-left sm:text-right">
+                            <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 whitespace-nowrap">
+                              ~{formatRub(step.approxCostRub)}
+                            </div>
+                            {typeof step.materialsCostRub === 'number' &&
+                              typeof step.laborCostRub === 'number' && (
+                                <div className="font-mono tabular-nums text-[10px] whitespace-nowrap">
+                                  <span className="text-[#1D4ED8]">
+                                    Мат. {formatRub(step.materialsCostRub)}
+                                  </span>
+                                  <span className="text-slate-400"> + </span>
+                                  <span className="text-[#C2410C]">
+                                    Раб. {formatRub(step.laborCostRub)}
+                                  </span>
+                                </div>
+                              )}
+                          </div>
                         )}
                         <label htmlFor={`actual-cost-${step.stepNumber}`} className="sr-only">
                           Фактический расход на шаге {step.stepNumber}, ₽

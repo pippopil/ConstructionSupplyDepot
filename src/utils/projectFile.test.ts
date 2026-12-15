@@ -43,3 +43,22 @@ test('parseHouseBriefLocally extracts area, floors, materials, rooms, and roadma
   assert.ok(result.approxTotalPriceRub > 0);
   assert.ok(result.rooms.some((r) => r.name.includes('Спальня')));
 });
+
+test('parseHouseBriefLocally parses composite L-shape wings and terrace cutouts accurately', () => {
+  const lShape = parseHouseBriefLocally(
+    'Одноэтажный Г-образный дом из газобетона 10×8 + 4×5 на монолитной плите.',
+    undefined,
+    BASE_PARAMS
+  );
+  assert.equal(lShape.detectedParams.areaM2, 100);
+  assert.equal(lShape.detectedParams.shapeType, 'l_shape');
+  assert.equal(lShape.footprintAnalysis?.zones.length, 2);
+
+  const cutout = parseHouseBriefLocally(
+    'Одноэтажный дом 12×10 м с вырезом террасы 4×3 м, ленточный фундамент.',
+    undefined,
+    BASE_PARAMS
+  );
+  assert.equal(cutout.detectedParams.areaM2, 108);
+  assert.equal(cutout.footprintAnalysis?.zones[1]?.operation, 'subtract');
+});

@@ -1,4 +1,10 @@
 import type { EstimateLineItem } from './calculators';
+import {
+  computeCompositeFootprint,
+  type FootprintAnalysis,
+  type FootprintShapeType,
+  type FootprintZone,
+} from './houseGeometry';
 
 export type HouseFloors = '1' | '1.5' | '2';
 export type HouseWallMaterial = 'gasblock' | 'brick' | 'frame' | 'timber';
@@ -18,6 +24,8 @@ export interface HouseProjectParams {
   finishLevel: HouseFinishLevel;
   regionTier: HouseRegionTier;
   executionMode: HouseExecutionMode;
+  shapeType?: FootprintShapeType;
+  footprintZones?: FootprintZone[];
 }
 
 export interface HouseCostStage {
@@ -57,6 +65,8 @@ export interface HouseRoadmapStep {
   description: string;
   duration: string;
   criticalNorm: string;
+  materialsCostRub?: number;
+  laborCostRub?: number;
   approxCostRub: number;
   checklist: string[];
 }
@@ -65,6 +75,7 @@ export interface AnalyzedHouseProject {
   projectTitle: string;
   summary: string;
   detectedParams: Partial<HouseProjectParams>;
+  footprintAnalysis?: FootprintAnalysis;
   rooms: Array<{ name: string; areaM2: number }>;
   structuralNotes: string[];
   steps: HouseRoadmapStep[];
@@ -74,6 +85,8 @@ export interface AnalyzedHouseProject {
     unit: string;
     approxCostRub: number;
   }>;
+  approxMaterialsPriceRub?: number;
+  approxLaborPriceRub?: number;
   approxTotalPriceRub: number;
   risksAndTips: string[];
   analyzedAt: string;
@@ -116,23 +129,26 @@ export const EXECUTION_MODE_LABELS: Record<HouseExecutionMode, string> = {
   contractor: 'Строительная компания (договор подряда)',
 };
 
-const WALL_BASE_PER_M2: Record<HouseWallMaterial, number> = {
-  frame: 32000,
-  timber: 39000,
-  gasblock: 42000,
-  brick: 51000,
+const WALL_COST_PER_M2: Record<HouseWallMaterial, { materials: number; labor: number }> = {
+  frame: { materials: 11200, labor: 6800 },
+  timber: { materials: 14500, labor: 7800 },
+  gasblock: { materials: 13500, labor: 8200 },
+  brick: { materials: 17500, labor: 11500 },
 };
 
-const FOUNDATION_RATE_ON_FOOTPRINT: Record<HouseFoundationType, number> = {
-  pile_grill: 10500,
-  strip: 13500,
-  slab: 17500,
+const FOUNDATION_COST_ON_FOOTPRINT: Record<
+  HouseFoundationType,
+  { materialsPerM2: number; laborPerM2: number; prepMaterials: number; prepLabor: number }
+> = {
+  pile_grill: { materialsPerM2: 6500, laborPerM2: 4200, prepMaterials: 50000, prepLabor: 60000 },
+  strip: { materialsPerM2: 8200, laborPerM2: 5400, prepMaterials: 60000, prepLabor: 70000 },
+  slab: { materialsPerM2: 11200, laborPerM2: 6400, prepMaterials: 70000, prepLabor: 80000 },
 };
 
-const ROOF_RATE_ON_FOOTPRINT: Record<HouseRoofType, number> = {
-  metal_tile: 8200,
-  shingles: 10400,
-  seam: 11800,
+const ROOF_COST_ON_SLOPE: Record<HouseRoofType, { materials: number; labor: number }> = {
+  metal_tile: { materials: 3900, labor: 2900 },
+  shingles: { materials: 5200, labor: 3600 },
+  seam: { materials: 5800, labor: 4400 },
 };
 
 const REGION_MULTIPLIER: Record<HouseRegionTier, number> = {
@@ -141,47 +157,91 @@ const REGION_MULTIPLIER: Record<HouseRegionTier, number> = {
   moscow_spb: 1.28,
 };
 
-const FINISH_EXTRA_PER_M2: Record<HouseFinishLevel, { engineering: number; interior: number }> = {
-  box: { engineering: 0, interior: 0 },
-  whitebox: { engineering: 12500, interior: 11000 },
-  turnkey: { engineering: 14500, interior: 27000 },
+const FINISH_COST_PER_M2: Record<
+  HouseFinishLevel,
+  { engMaterials: number; engLabor: number; intMaterials: number; intLabor: number }
+> = {
+  box: { engMaterials: 0, engLabor: 0, intMaterials: 0, intLabor: 0 },
+  whitebox: { engMaterials: 5500, engLabor: 4500, intMaterials: 4200, intLabor: 4600 },
+  turnkey: { engMaterials: 6800, engLabor: 5400, intMaterials: 11500, intLabor: 11000 },
 };
 
 export function calculateHouseCostEstimate(params: HouseProjectParams): HouseCostEstimate {
-  const area = Math.max(25, Math.min(800, params.areaM2));
+  const compositeGeom =
+    Array.isArray(params.footprintZones) && params.footprintZones.length > 0
+      ? computeCompositeFootprint(params.footprintZones, params.floors)
+      : null;
+
+  const area = Math.max(
+    25,
+    Math.min(
+      800,
+      compositeGeom && compositeGeom.totalFloorsAreaM2 >= 25
+        ? compositeGeom.totalFloorsAreaM2
+        : params.areaM2
+    )
+  );
   const regionMult = REGION_MULTIPLIER[params.regionTier];
-  const contractorMult = params.executionMode === 'contractor' ? 1.16 : 1.0;
-  const laborRatio = params.executionMode === 'contractor' ? 0.44 : 0.36;
+  // Contractor mode increases management/labor overhead (+28%) and supply logistics (+6%) independently
+  const materialsModeMult = params.executionMode === 'contractor' ? 1.06 : 1.0;
+  const laborModeMult = params.executionMode === 'contractor' ? 1.28 : 1.0;
 
   // Footprint depends on floors: 1-story covers full area, 1.5-story ~0.62, 2-story ~0.52
   const footprintFactor =
     params.floors === '1' ? 1.0 : params.floors === '1.5' ? 0.62 : 0.52;
-  const footprintM2 = Math.round(area * footprintFactor);
+  const footprintM2 =
+    compositeGeom && compositeGeom.netFootprintM2 > 0
+      ? Math.round(compositeGeom.netFootprintM2)
+      : Math.round(area * footprintFactor);
 
-  // Stage 1: Site prep & Foundation
-  const foundationRaw =
-    (footprintM2 * FOUNDATION_RATE_ON_FOOTPRINT[params.foundationType] + 180000) *
+  // Non-rectangular footprints (L/U/T-shape) have longer exterior walls & complex roof valleys
+  const squareRefPerimeter = 4 * Math.sqrt(Math.max(1, footprintM2));
+  const perimeterComplexity =
+    compositeGeom && compositeGeom.approxPerimeterM > 0
+      ? Math.max(0.98, Math.min(1.28, compositeGeom.approxPerimeterM / squareRefPerimeter))
+      : 1.0;
+
+  // Stage 1: Site prep & Foundation (materials and labor priced separately)
+  const foundSpec = FOUNDATION_COST_ON_FOOTPRINT[params.foundationType];
+  const foundGeomFactor =
+    params.foundationType === 'strip' ? perimeterComplexity : 1 + (perimeterComplexity - 1) * 0.45;
+  const foundationMaterialsRaw =
+    (footprintM2 * foundSpec.materialsPerM2 * foundGeomFactor + foundSpec.prepMaterials) *
     regionMult *
-    contractorMult;
+    materialsModeMult;
+  const foundationLaborRaw =
+    (footprintM2 * foundSpec.laborPerM2 * foundGeomFactor + foundSpec.prepLabor) *
+    regionMult *
+    laborModeMult;
 
-  // Stage 2: Walls, partitions & floor slabs (2-story slightly more efficient per m2 than complex roof)
+  // Stage 2: Walls, partitions & floor slabs
+  const wallSpec = WALL_COST_PER_M2[params.wallMaterial];
   const floorWallFactor = params.floors === '2' ? 1.04 : params.floors === '1.5' ? 0.98 : 0.94;
-  const wallsRaw =
-    area * WALL_BASE_PER_M2[params.wallMaterial] * floorWallFactor * 0.58 * regionMult * contractorMult;
+  const wallGeomFactor = 1 + (perimeterComplexity - 1) * 0.45;
+  const wallsMaterialsRaw =
+    area * wallSpec.materials * floorWallFactor * wallGeomFactor * regionMult * materialsModeMult;
+  const wallsLaborRaw =
+    area * wallSpec.labor * floorWallFactor * wallGeomFactor * regionMult * laborModeMult;
 
-  // Stage 3: Roof structure & covering (1-story has largest roof per m2 of living space)
-  const roofAreaM2 = Math.round(footprintM2 * 1.32);
-  const roofRaw =
-    roofAreaM2 * ROOF_RATE_ON_FOOTPRINT[params.roofType] * regionMult * contractorMult;
+  // Stage 3: Roof structure & covering
+  const roofSpec = ROOF_COST_ON_SLOPE[params.roofType];
+  const roofValleyFactor = 1.32 * (1 + (perimeterComplexity - 1) * 0.35);
+  const roofAreaM2 = Math.round(footprintM2 * roofValleyFactor);
+  const roofMaterialsRaw = roofAreaM2 * roofSpec.materials * regionMult * materialsModeMult;
+  const roofLaborRaw = roofAreaM2 * roofSpec.labor * regionMult * laborModeMult;
 
   // Stage 4: Windows, entrance door & facade insulation/finish
-  const windowsAndFacadeRaw =
-    area * (params.wallMaterial === 'brick' ? 11500 : 10200) * regionMult * contractorMult;
+  const windowsMaterialsRaw =
+    area * (params.wallMaterial === 'brick' ? 6600 : 5800) * regionMult * materialsModeMult;
+  const windowsLaborRaw =
+    area * (params.wallMaterial === 'brick' ? 3200 : 2800) * regionMult * laborModeMult;
 
   // Stage 5 & 6: Engineering & Interior finishing
-  const finishExtras = FINISH_EXTRA_PER_M2[params.finishLevel];
-  const engineeringRaw = area * finishExtras.engineering * regionMult * contractorMult;
-  const interiorRaw = area * finishExtras.interior * regionMult * contractorMult;
+  const finishSpec = FINISH_COST_PER_M2[params.finishLevel];
+  const engineeringMaterialsRaw = area * finishSpec.engMaterials * regionMult * materialsModeMult;
+  const engineeringLaborRaw = area * finishSpec.engLabor * regionMult * laborModeMult;
+  const interiorMaterialsRaw = area * finishSpec.intMaterials * regionMult * materialsModeMult;
+  const interiorLaborRaw = area * finishSpec.intLabor * regionMult * laborModeMult;
 
   const round10k = (val: number) => Math.round(val / 10000) * 10000;
 
@@ -189,7 +249,8 @@ export function calculateHouseCostEstimate(params: HouseProjectParams): HouseCos
     id: string;
     title: string;
     description: string;
-    total: number;
+    materialsRub: number;
+    laborRub: number;
     durationWeeks: number;
     keyMaterials: string[];
   }> = [
@@ -197,7 +258,8 @@ export function calculateHouseCostEstimate(params: HouseProjectParams): HouseCos
       id: 'foundation',
       title: 'Подготовка участка и фундамент',
       description: `Геология, разметка осей, земляные работы и устройство фундамента (${FOUNDATION_LABELS[params.foundationType]}), ввод гильз коммуникаций.`,
-      total: round10k(foundationRaw),
+      materialsRub: round10k(foundationMaterialsRaw),
+      laborRub: round10k(foundationLaborRaw),
       durationWeeks: params.foundationType === 'slab' ? 3 : 4,
       keyMaterials: ['Бетон М300', 'Арматура Ø12 мм', 'ЭППС / гидроизоляция', 'Песок и щебень'],
     },
@@ -205,7 +267,8 @@ export function calculateHouseCostEstimate(params: HouseProjectParams): HouseCos
       id: 'walls',
       title: 'Коробка стен и перекрытия',
       description: `Возведение несущих стен (${WALL_MATERIAL_LABELS[params.wallMaterial]}), перемычки, армопояс и межэтажные/чердачные перекрытия.`,
-      total: round10k(wallsRaw),
+      materialsRub: round10k(wallsMaterialsRaw),
+      laborRub: round10k(wallsLaborRaw),
       durationWeeks: params.floors === '1' ? 4 : 7,
       keyMaterials: [
         WALL_MATERIAL_LABELS[params.wallMaterial],
@@ -217,7 +280,8 @@ export function calculateHouseCostEstimate(params: HouseProjectParams): HouseCos
       id: 'roof',
       title: 'Кровельная система',
       description: `Монтаж стропильной системы (~${roofAreaM2} м²), гидро-ветрозащита, контробрешётка и покрытие (${ROOF_LABELS[params.roofType]}).`,
-      total: round10k(roofRaw),
+      materialsRub: round10k(roofMaterialsRaw),
+      laborRub: round10k(roofLaborRaw),
       durationWeeks: 3,
       keyMaterials: [
         ROOF_LABELS[params.roofType],
@@ -230,24 +294,26 @@ export function calculateHouseCostEstimate(params: HouseProjectParams): HouseCos
       id: 'facade_windows',
       title: 'Окна, двери и фасад',
       description: 'Установка энергоэффективных ПВХ-окон, входной двери с терморазрывом, утепление и отделка фасада, отмостка.',
-      total: round10k(windowsAndFacadeRaw),
+      materialsRub: round10k(windowsMaterialsRaw),
+      laborRub: round10k(windowsLaborRaw),
       durationWeeks: 3,
       keyMaterials: ['Окна ПВХ 70 мм', 'Входная дверь', 'Фасадная штукатурка / сайдинг', 'Утеплитель'],
     },
   ];
 
-  if (engineeringRaw > 0) {
+  if (engineeringMaterialsRaw > 0 || engineeringLaborRaw > 0) {
     rawStages.push({
       id: 'engineering',
       title: 'Инженерные сети и коммуникации',
       description: 'Внутренняя разводка электрики, отопление (тёплый пол/радиаторы), котельная, водоснабжение, вентиляция и септик.',
-      total: round10k(engineeringRaw),
+      materialsRub: round10k(engineeringMaterialsRaw),
+      laborRub: round10k(engineeringLaborRaw),
       durationWeeks: 4,
       keyMaterials: ['Кабель ВВГнг-LS', 'Трубы PEX-a', 'Котёл и радиаторы', 'Автоматика щита'],
     });
   }
 
-  if (interiorRaw > 0) {
+  if (interiorMaterialsRaw > 0 || interiorLaborRaw > 0) {
     rawStages.push({
       id: 'interior',
       title:
@@ -258,35 +324,35 @@ export function calculateHouseCostEstimate(params: HouseProjectParams): HouseCos
         params.finishLevel === 'turnkey'
           ? 'Стяжка пола, штукатурка, шпаклёвка, плитка, ламинат/кварцвинил, покраска, двери и сантехника.'
           : 'Стяжка пола, механизированная штукатурка стен, шпаклёвка под обои/покраску, откосы.',
-      total: round10k(interiorRaw),
+      materialsRub: round10k(interiorMaterialsRaw),
+      laborRub: round10k(interiorLaborRaw),
       durationWeeks: params.finishLevel === 'turnkey' ? 8 : 4,
       keyMaterials: ['Сухие смеси ЦПС и гипсовые', 'Шпаклёвка и грунтовка', 'Керамогранит и клей'],
     });
   }
 
-  const totalExpectedRub = rawStages.reduce((acc, s) => acc + s.total, 0);
+  const materialsTotalRub = rawStages.reduce((acc, s) => acc + s.materialsRub, 0);
+  const laborTotalRub = rawStages.reduce((acc, s) => acc + s.laborRub, 0);
+  const totalExpectedRub = materialsTotalRub + laborTotalRub;
   const totalMinRub = round10k(totalExpectedRub * 0.9);
   const totalMaxRub = round10k(totalExpectedRub * 1.15);
   const costPerM2Rub = Math.round(totalExpectedRub / area);
 
   const stages: HouseCostStage[] = rawStages.map((s) => {
-    const laborRub = round10k(s.total * laborRatio);
-    const materialsRub = Math.max(0, s.total - laborRub);
+    const stageTotal = s.materialsRub + s.laborRub;
     return {
       id: s.id,
       title: s.title,
       description: s.description,
-      materialsRub,
-      laborRub,
-      totalRub: s.total,
-      sharePercent: totalExpectedRub > 0 ? Math.round((s.total / totalExpectedRub) * 1000) / 10 : 0,
+      materialsRub: s.materialsRub,
+      laborRub: s.laborRub,
+      totalRub: stageTotal,
+      sharePercent: totalExpectedRub > 0 ? Math.round((stageTotal / totalExpectedRub) * 1000) / 10 : 0,
       durationWeeks: s.durationWeeks,
       keyMaterials: s.keyMaterials,
     };
   });
 
-  const materialsTotalRub = stages.reduce((acc, s) => acc + s.materialsRub, 0);
-  const laborTotalRub = stages.reduce((acc, s) => acc + s.laborRub, 0);
   const totalWeeks = stages.reduce((acc, s) => acc + s.durationWeeks, 0);
   const estimatedDurationMonths = Math.max(1, Math.round((totalWeeks / 4.2) * 10) / 10);
 
@@ -307,7 +373,7 @@ export function calculateHouseCostEstimate(params: HouseProjectParams): HouseCos
       name: `${WALL_MATERIAL_LABELS[params.wallMaterial]} (стеновой комплект)`,
       quantity: wallVolumeM3,
       unit: 'м³',
-      approxCostRub: round10k(stages[1].materialsRub * 0.65),
+      approxCostRub: round10k(stages[1].materialsRub * 0.52),
       note: 'включая запас на подрезку 5%',
     },
     {
@@ -348,8 +414,21 @@ export function buildBaselineHouseRoadmap(
   params: HouseProjectParams,
   estimate: HouseCostEstimate
 ): HouseRoadmapStep[] {
-  const stageCost = (id: string) =>
-    estimate.stages.find((s) => s.id === id)?.totalRub ?? 0;
+  const stageById = (id: string) => estimate.stages.find((s) => s.id === id);
+
+  const foundationStage = stageById('foundation');
+  const foundationMat = foundationStage?.materialsRub ?? 0;
+  const foundationLab = foundationStage?.laborRub ?? 0;
+  const step1Mat = Math.round(foundationMat * 0.08);
+  const step1Lab = Math.round(foundationLab * 0.18);
+  const step2Mat = Math.max(0, foundationMat - step1Mat);
+  const step2Lab = Math.max(0, foundationLab - step1Lab);
+
+  const wallsStage = stageById('walls');
+  const roofStage = stageById('roof');
+  const facadeStage = stageById('facade_windows');
+  const engStage = stageById('engineering');
+  const intStage = stageById('interior');
 
   const steps: HouseRoadmapStep[] = [
     {
@@ -360,7 +439,9 @@ export function buildBaselineHouseRoadmap(
         'Выполните инженерно-геологические изыскания (2–3 скважины), организуйте подъезд для миксеров, снимите плодородный слой и вынесите оси будущего дома с проверкой диагоналей.',
       duration: '1–2 недели',
       criticalNorm: 'СП 22.13330: отступ от границ участка не менее 3 м для жилого дома.',
-      approxCostRub: Math.round(stageCost('foundation') * 0.15),
+      materialsCostRub: step1Mat,
+      laborCostRub: step1Lab,
+      approxCostRub: step1Mat + step1Lab,
       checklist: [
         'Сделать геологию грунта и определить уровень грунтовых вод (УГВ)',
         'Оформить уведомление о начале строительства и подключить временное электричество',
@@ -375,7 +456,9 @@ export function buildBaselineHouseRoadmap(
         'Подготовка песчано-щебёночной подушки с послойным виброуплотнением, прокладка закладных труб под воду, канализацию и ввод кабеля, сборка опалубки и армокаркаса, заливка бетона с вибрированием.',
       duration: '2–3 недели',
       criticalNorm: 'СП 63.13330: бетон класса В22.5 (М300), защитный слой арматуры ≥ 40 мм.',
-      approxCostRub: Math.round(stageCost('foundation') * 0.85),
+      materialsCostRub: step2Mat,
+      laborCostRub: step2Lab,
+      approxCostRub: step2Mat + step2Lab,
       checklist: [
         'Заложить гильзы канализации (уклон 2 см/м) и водопровода до заливки',
         'Уложить гидроизоляцию и утепление цоколя/отмостки',
@@ -390,7 +473,9 @@ export function buildBaselineHouseRoadmap(
         'Укладка горизонтальной отсечной гидроизоляции по фундаменту, кладка или сборка несущего контура с перевязкой швов и армированием подоконных/каждых 3–4 рядов, заливка монолитного армопояса и монтаж перекрытий.',
       duration: params.floors === '1' ? '4–5 недель' : '6–8 недель',
       criticalNorm: 'Отклонение стен по вертикали не более 5–10 мм на этаж; обязательный армопояс под мауэрлат.',
-      approxCostRub: stageCost('walls'),
+      materialsCostRub: wallsStage?.materialsRub ?? 0,
+      laborCostRub: wallsStage?.laborRub ?? 0,
+      approxCostRub: wallsStage?.totalRub ?? 0,
       checklist: [
         'Уложить 2 слоя рулонной гидроизоляции между фундаментом и стенами',
         'Выполнить армирование первого ряда, подоконных зон и устройство перемычек',
@@ -405,7 +490,9 @@ export function buildBaselineHouseRoadmap(
         'Антисептирование пиломатериалов, монтаж мауэрлата на шпильки, установка стропил с шагом 600 мм, укладка диффузионной мембраны, контробрешётки (вентзазор 50 мм) и финишного кровельного материала со снегозадержателями.',
       duration: '2–3 недели',
       criticalNorm: 'СП 17.13330: сквозной вентиляционный зазор под кровлей 40–50 мм.',
-      approxCostRub: stageCost('roof'),
+      materialsCostRub: roofStage?.materialsRub ?? 0,
+      laborCostRub: roofStage?.laborRub ?? 0,
+      approxCostRub: roofStage?.totalRub ?? 0,
       checklist: [
         'Обработать стропила и мауэрлат огнебиозащитой в 2 слоя',
         'Соблюсти вентзазор от карнизного свеса до конька и вывести проходки вентиляции',
@@ -420,7 +507,9 @@ export function buildBaselineHouseRoadmap(
         'Монтаж оконных блоков по ГОСТ с паро- и гидроизоляционными лентами, установка утеплённой входной двери, утепление/отделка фасада и устройство бетонной отмостки вокруг дома.',
       duration: '2–3 недели',
       criticalNorm: 'ГОСТ 30971: трёхслойный монтажный шов окон (ПСУЛ / пена / пароизоляция).',
-      approxCostRub: stageCost('facade_windows'),
+      materialsCostRub: facadeStage?.materialsRub ?? 0,
+      laborCostRub: facadeStage?.laborRub ?? 0,
+      approxCostRub: facadeStage?.totalRub ?? 0,
       checklist: [
         'Проверить диагонали проёмов и установить подставочный профиль/тёплый отлив',
         'Смонтировать утеплённую отмостку шириной ≥ 80–100 см по периметру',
@@ -437,7 +526,9 @@ export function buildBaselineHouseRoadmap(
         'Штробление и прокладка негорючего кабеля ВВГнг-LS (розетки 3×2.5, свет 3×1.5), сборка электрощита с УЗО/дифавтоматами, разводка тёплого водяного пола и радиаторов, обвязка котельной, монтаж септика и скважины.',
       duration: '3–4 недели',
       criticalNorm: 'Опрессовка систем отопления давлением 1.5× рабочего перед заливкой стяжки.',
-      approxCostRub: stageCost('engineering'),
+      materialsCostRub: engStage?.materialsRub ?? 0,
+      laborCostRub: engStage?.laborRub ?? 0,
+      approxCostRub: engStage?.totalRub ?? 0,
       checklist: [
         'Разделить линии розеток, света и мощных потребителей (плита, котёл, бойлер)',
         'Опрессовать контуры тёплого пола и воды до заливки полусухой стяжки',
@@ -458,7 +549,9 @@ export function buildBaselineHouseRoadmap(
           : 'Устройство полусухой стяжки пола, штукатурка стен по маякам с выведением углов 90° на кухне и в санузлах, шпаклёвка под финишное покрытие.',
       duration: params.finishLevel === 'turnkey' ? '6–8 недель' : '3–4 недели',
       criticalNorm: 'Остаточная влажность цементной стяжки перед укладкой ламината ≤ 2–3%.',
-      approxCostRub: stageCost('interior'),
+      materialsCostRub: intStage?.materialsRub ?? 0,
+      laborCostRub: intStage?.laborRub ?? 0,
+      approxCostRub: intStage?.totalRub ?? 0,
       checklist: [
         'Высушить стяжку (21–28 дней) и прогрунтовать основания перед финишным покрытием',
         'Выполнить обмазочную гидроизоляцию полов и мокрых зон стен в санузлах',
@@ -550,6 +643,220 @@ export function buildHouseBudgetProgress(
     varianceRub: actualTotalRub - plannedTotalRub,
     filledStepsCount,
     points,
+  };
+}
+
+function inferStageMaterialShare(phaseOrTitle: string): number {
+  const lower = phaseOrTitle.toLowerCase();
+  if (/окн|двер|остекл|фасад/.test(lower)) return 0.68;
+  if (/фундамент|плит|лент|сва|нулев/.test(lower)) return 0.62;
+  if (/короб|стен|кладк|каркас|брус/.test(lower)) return 0.62;
+  if (/кровл|крыш|стропил/.test(lower)) return 0.56;
+  if (/инженер|электр|отопл|водоснаб|котел/.test(lower)) return 0.54;
+  if (/отделк|стяжк|штукатур|чистов/.test(lower)) return 0.48;
+  if (/подготов|геолог|размет|участ/.test(lower)) return 0.35;
+  return 0.58;
+}
+
+/**
+ * Reconciles AI-analyzed step materials & labor costs so that for every step:
+ * materialsCostRub + laborCostRub === approxCostRub
+ * and project-level approxMaterialsPriceRub + approxLaborPriceRub === approxTotalPriceRub.
+ */
+export function reconcileAnalyzedBudget(input: {
+  steps: HouseRoadmapStep[];
+  rawMaterialsTotalRub?: number;
+  rawLaborTotalRub?: number;
+  rawTotalRub?: number;
+}): {
+  steps: HouseRoadmapStep[];
+  approxMaterialsPriceRub: number;
+  approxLaborPriceRub: number;
+  approxTotalPriceRub: number;
+} {
+  let normalizedSteps = input.steps.map((s) => {
+    const rawMat =
+      typeof s.materialsCostRub === 'number' && Number.isFinite(s.materialsCostRub) && s.materialsCostRub >= 0
+        ? Math.round(s.materialsCostRub)
+        : undefined;
+    const rawLab =
+      typeof s.laborCostRub === 'number' && Number.isFinite(s.laborCostRub) && s.laborCostRub >= 0
+        ? Math.round(s.laborCostRub)
+        : undefined;
+    const rawTotal =
+      typeof s.approxCostRub === 'number' && Number.isFinite(s.approxCostRub) && s.approxCostRub > 0
+        ? Math.round(s.approxCostRub)
+        : 0;
+
+    let materialsCostRub = 0;
+    let laborCostRub = 0;
+
+    if (rawMat !== undefined && rawLab !== undefined && rawMat + rawLab > 0) {
+      materialsCostRub = rawMat;
+      laborCostRub = rawLab;
+    } else if (rawTotal > 0) {
+      const share = inferStageMaterialShare(`${s.phase} ${s.title}`);
+      materialsCostRub = Math.round(rawTotal * share);
+      laborCostRub = Math.max(0, rawTotal - materialsCostRub);
+    }
+
+    return {
+      ...s,
+      materialsCostRub,
+      laborCostRub,
+      approxCostRub: materialsCostRub + laborCostRub,
+    };
+  });
+
+  const sumStepMat = normalizedSteps.reduce((acc, s) => acc + (s.materialsCostRub ?? 0), 0);
+  const sumStepLab = normalizedSteps.reduce((acc, s) => acc + (s.laborCostRub ?? 0), 0);
+
+  if (sumStepMat + sumStepLab > 0) {
+    return {
+      steps: normalizedSteps,
+      approxMaterialsPriceRub: sumStepMat,
+      approxLaborPriceRub: sumStepLab,
+      approxTotalPriceRub: sumStepMat + sumStepLab,
+    };
+  }
+
+  // Fallback if steps lacked per-step prices, but root totals exist
+  const rootMat =
+    typeof input.rawMaterialsTotalRub === 'number' && Number.isFinite(input.rawMaterialsTotalRub) && input.rawMaterialsTotalRub > 0
+      ? Math.round(input.rawMaterialsTotalRub)
+      : 0;
+  const rootLab =
+    typeof input.rawLaborTotalRub === 'number' && Number.isFinite(input.rawLaborTotalRub) && input.rawLaborTotalRub > 0
+      ? Math.round(input.rawLaborTotalRub)
+      : 0;
+  const rootTotal =
+    typeof input.rawTotalRub === 'number' && Number.isFinite(input.rawTotalRub) && input.rawTotalRub > 0
+      ? Math.round(input.rawTotalRub)
+      : 0;
+
+  let approxMaterialsPriceRub = rootMat;
+  let approxLaborPriceRub = rootLab;
+  if (approxMaterialsPriceRub + approxLaborPriceRub === 0 && rootTotal > 0) {
+    approxMaterialsPriceRub = Math.round(rootTotal * 0.58);
+    approxLaborPriceRub = Math.max(0, rootTotal - approxMaterialsPriceRub);
+  }
+
+  const approxTotalPriceRub = approxMaterialsPriceRub + approxLaborPriceRub;
+  if (normalizedSteps.length > 0 && approxTotalPriceRub > 0) {
+    const count = normalizedSteps.length;
+    const perMat = Math.floor(approxMaterialsPriceRub / count);
+    const perLab = Math.floor(approxLaborPriceRub / count);
+    let remMat = approxMaterialsPriceRub - perMat * count;
+    let remLab = approxLaborPriceRub - perLab * count;
+
+    normalizedSteps = normalizedSteps.map((s) => {
+      const m = perMat + (remMat > 0 ? 1 : 0);
+      const l = perLab + (remLab > 0 ? 1 : 0);
+      if (remMat > 0) remMat -= 1;
+      if (remLab > 0) remLab -= 1;
+      return {
+        ...s,
+        materialsCostRub: m,
+        laborCostRub: l,
+        approxCostRub: m + l,
+      };
+    });
+  }
+
+  return {
+    steps: normalizedSteps,
+    approxMaterialsPriceRub,
+    approxLaborPriceRub,
+    approxTotalPriceRub,
+  };
+}
+
+export interface DisplayedHouseBudgetSummary {
+  source: 'analysis' | 'parametric';
+  materialsTotalRub: number;
+  laborTotalRub: number;
+  totalExpectedRub: number;
+  totalMinRub: number;
+  totalMaxRub: number;
+  costPerM2Rub: number;
+  materialsSharePercent: number;
+  laborSharePercent: number;
+  stages: HouseCostStage[];
+  steps: HouseRoadmapStep[];
+}
+
+/**
+ * Unifies the displayed budget across KPI cards, Stage Breakdown table, and Roadmap steps
+ * so Materials + Labor ALWAYS equals Total everywhere in the UI.
+ */
+export function buildDisplayedHouseBudgetSummary(
+  areaM2: number,
+  parametricEstimate: HouseCostEstimate,
+  baselineSteps: HouseRoadmapStep[],
+  analysis: AnalyzedHouseProject | null
+): DisplayedHouseBudgetSummary {
+  const safeArea = Math.max(25, areaM2);
+
+  if (analysis && (analysis.approxTotalPriceRub > 0 || analysis.steps.length > 0)) {
+    const reconciled = reconcileAnalyzedBudget({
+      steps: analysis.steps,
+      rawMaterialsTotalRub: analysis.approxMaterialsPriceRub,
+      rawLaborTotalRub: analysis.approxLaborPriceRub,
+      rawTotalRub: analysis.approxTotalPriceRub,
+    });
+
+    const totalExpected = reconciled.approxTotalPriceRub;
+    if (totalExpected > 0) {
+      const stages: HouseCostStage[] = reconciled.steps.map((s) => {
+        const mat = s.materialsCostRub ?? 0;
+        const lab = s.laborCostRub ?? 0;
+        const tot = mat + lab;
+        return {
+          id: `ai-step-${s.stepNumber}`,
+          title: s.title,
+          description: s.description,
+          materialsRub: mat,
+          laborRub: lab,
+          totalRub: tot,
+          sharePercent: Math.round((tot / totalExpected) * 1000) / 10,
+          durationWeeks: 0,
+          keyMaterials: [],
+        };
+      });
+
+      const materialsSharePercent = Math.round((reconciled.approxMaterialsPriceRub / totalExpected) * 100);
+      return {
+        source: 'analysis',
+        materialsTotalRub: reconciled.approxMaterialsPriceRub,
+        laborTotalRub: reconciled.approxLaborPriceRub,
+        totalExpectedRub: totalExpected,
+        totalMinRub: Math.round((totalExpected * 0.9) / 10000) * 10000,
+        totalMaxRub: Math.round((totalExpected * 1.15) / 10000) * 10000,
+        costPerM2Rub: Math.round(totalExpected / safeArea),
+        materialsSharePercent,
+        laborSharePercent: Math.max(0, 100 - materialsSharePercent),
+        stages,
+        steps: reconciled.steps,
+      };
+    }
+  }
+
+  const total = parametricEstimate.totalExpectedRub;
+  const materialsSharePercent =
+    total > 0 ? Math.round((parametricEstimate.materialsTotalRub / total) * 100) : 58;
+
+  return {
+    source: 'parametric',
+    materialsTotalRub: parametricEstimate.materialsTotalRub,
+    laborTotalRub: parametricEstimate.laborTotalRub,
+    totalExpectedRub: total,
+    totalMinRub: parametricEstimate.totalMinRub,
+    totalMaxRub: parametricEstimate.totalMaxRub,
+    costPerM2Rub: parametricEstimate.costPerM2Rub,
+    materialsSharePercent,
+    laborSharePercent: Math.max(0, 100 - materialsSharePercent),
+    stages: parametricEstimate.stages,
+    steps: baselineSteps,
   };
 }
 
