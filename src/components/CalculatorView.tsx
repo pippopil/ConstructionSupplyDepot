@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Plus, Check, RotateCcw, ArrowLeftRight } from 'lucide-react';
+import { Plus, Check, RotateCcw, ArrowLeftRight, Scan } from 'lucide-react';
 import {
   MASONRY_UNITS,
   calculateMasonry,
@@ -34,6 +34,7 @@ import {
 } from '../utils/calculators';
 import { BlueprintDiagram, type CalculatorTabId } from './BlueprintDiagram';
 import { UnitConverterPanel } from './UnitConverterPanel';
+import { PhotoWallMeasurePanel, type AppliedWallDimensions } from './PhotoWallMeasurePanel';
 import type { SavedEstimateBlock } from '../types/estimate';
 
 interface CalculatorViewProps {
@@ -61,6 +62,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   const [activeTab, setActiveTab] = useState<CalculatorTabId>(initialTab);
   const [objectTitle, setObjectTitle] = useState('');
   const [justAdded, setJustAdded] = useState(false);
+  const [showPhotoMeasure, setShowPhotoMeasure] = useState(false);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -722,6 +724,27 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
     setTimeout(() => setJustAdded(false), 1800);
   };
 
+  const handleApplyPhotoDimensions = (payload: AppliedWallDimensions) => {
+    setActiveTab(payload.targetTab);
+    if (payload.targetTab === 'masonry') {
+      setWallLengthM(payload.widthM);
+      setWallHeightM(payload.heightM);
+      setOpeningsAreaM2(payload.openingsAreaM2);
+    } else if (payload.targetTab === 'drywall') {
+      setDwLengthM(payload.widthM);
+      setDwHeightM(payload.heightM);
+      setDwOpeningsM2(payload.openingsAreaM2);
+    } else if (payload.targetTab === 'finishing') {
+      setFinLengthM(payload.widthM);
+      setFinHeightM(payload.heightM);
+      setFinOpeningsM2(payload.openingsAreaM2);
+    } else if (payload.targetTab === 'tile') {
+      setTileAreaL(payload.widthM);
+      setTileAreaW(payload.heightM);
+    }
+    document.getElementById('calc-workbench')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
@@ -734,20 +757,45 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            document.getElementById('unit-converter')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }}
-          className="self-start lg:self-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-        >
-          <ArrowLeftRight className="w-3.5 h-3.5 text-[#C2410C]" />
-          Конвертер: м ↔ ft · м³ ↔ л ↔ кг
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          <button
+            type="button"
+            onClick={() => setShowPhotoMeasure((prev) => !prev)}
+            aria-expanded={showPhotoMeasure}
+            className={`px-3.5 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              showPhotoMeasure
+                ? 'bg-[#C2410C] text-white border-[#C2410C]'
+                : 'border-[#C2410C]/40 bg-[#C2410C]/5 hover:bg-[#C2410C]/10 text-[#C2410C]'
+            }`}
+          >
+            <Scan className="w-3.5 h-3.5" />
+            Фото-рулетка (CV)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              document.getElementById('unit-converter')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5 text-[#C2410C]" />
+            Конвертер: м ↔ ft · м³ ↔ л ↔ кг
+          </button>
+        </div>
       </div>
+
+      {showPhotoMeasure && (
+        <PhotoWallMeasurePanel
+          activeTab={activeTab}
+          onClose={() => setShowPhotoMeasure(false)}
+          onApplyDimensions={handleApplyPhotoDimensions}
+        />
+      )}
 
       {/* Category switcher */}
       <div
+        id="calc-workbench"
         role="tablist"
         aria-label="Тип строительного объекта"
         className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2"

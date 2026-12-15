@@ -135,6 +135,8 @@
     │   ├── guideChecklistPdf.test.ts            # Юнит-тесты HTML-шаблона чек-листа инструкции (1 тест)
     │   ├── houseProjectPricing.ts               # Калькулятор стоимости дома с нуля, дорожная карта, План/Факт бюджет и типы AI-разбора
     │   ├── houseProjectPricing.test.ts          # Юнит-тесты расчёта дома и План/Факт бюджета (4 теста)
+    │   ├── photoMeasureCv.ts                    # 2D-гомография перспективы, оценка искажений и CV-детектор маркера на кадре
+    │   ├── photoMeasureCv.test.ts               # Юнит-тесты гомографии, субпиксельного CV-детектора и линейной калибровки (5 тестов)
     │   ├── projectFile.ts                       # Определение MIME мобильных файлов и локальный парсер текстовых ТЗ
     │   ├── projectFile.test.ts                  # Юнит-тесты определения MIME и локального разбора проектов (2 теста)
     │   ├── serverGuards.ts                      # Серверный rate limiter (скользящее окно), TTL-кэш и валидация промптов/чисел
@@ -149,14 +151,15 @@
     │   └── weatherRules.test.ts                 # Юнит-тесты метеоправил и подсказок к закупке (5 тестов)
     └── components/
         ├── BlueprintDiagram.tsx                 # SVG-схемы конструкций, фундамента, стяжки, кровли и раскладки светильников
-        ├── CalculatorView.tsx                   # 10-вкладочный калькулятор материалов, фундамента, стяжки, кровли и освещения + конвертер
+        ├── CalculatorView.tsx                   # 10-вкладочный калькулятор материалов + Фото-рулетка (CV) + конвертер
         ├── ErrorBoundary.tsx                    # Локальный предохранитель рендера разделов без потери данных
         ├── EstimateDrawer.tsx                   # Выдвижная панель «Моя смета» с привязкой к объектам, .txt, прямым скачиванием .pdf и печатью
         ├── EstimatePrintSheet.tsx               # Печатная A4-форма сметы (hidden print:block)
         ├── GuidesView.tsx                       # Раздел «Инструкции» с поиском, чеклистами, экспортом PDF чек-листа и генерацией через Gemini
-        ├── HouseProjectView.tsx                 # Раздел «Проект дома»: загрузка чертежей/PDF, AI-разбор, План/Факт график Recharts и этапы
+        ├── HouseProjectView.tsx               # Раздел «Проект дома»: загрузка чертежей/PDF, AI-разбор, План/Факт график Recharts и этапы
         ├── LifehacksView.tsx                    # Раздел «Лайфхаки»: карточки сравнений и «Спросить прораба»
         ├── MaterialsReferenceView.tsx           # Раздел «Справочник» ГОСТ/ТУ с фильтром, фото и переходом в калькулятор
+        ├── PhotoWallMeasurePanel.tsx            # Интерактивная фото-рулетка стен с одним эталонным маркером, лупой 2.5× и переносом в расчёт
         ├── PWAInstallButton.tsx                 # Кнопка «Установить» (Android/Desktop/iOS) и плашка OfflineIndicator
         ├── SitesCoordinateMap.tsx               # Интерактивная упрощённая SVG-карта активных объектов с зумом и расстояниями
         ├── SitesView.tsx                        # Раздел «Объекты»: карта координат, склад/расход материалов, погода+подсказки, JSON-бэкап, Recharts
@@ -257,6 +260,12 @@
 - `area`: м², см², сотка (100 м²), sq ft (0.09290304 м²).
 - `volume_mix`: м³, л (0.001 м³), ведро 10 л (0.01 м³), ЦПС сухая (~1650 кг/м³), бетон тяжёлый (~2400 кг/м³), цемент ПЦ (~1300 кг/м³), песок (~1550 кг/м³), щебень (~1450 кг/м³), пиломатериал сосна (~520 кг/м³).
 - `mass`: кг, г, т, мешок 25 кг, мешок 50 кг, lb (0.45359237 кг).
+
+**Фото-рулетка стен с эталонным маркером (`PhotoWallMeasurePanel.tsx`, `photoMeasureCv.ts`):**
+- Полностью офлайн-инструмент компьютерного зрения (работает в браузере, PWA и автономном APK без отправки фото на сервер):
+  - **2D-гомография перспективы (`solveHomography`):** по 4 углам одного плоского эталонного маркера (`Лист А4 210×297 мм`, `А4 гориз. 297×210 мм`, `А3 420×297 мм`, `Банковская карта 85.6×54 мм`, `Газоблок 600×250 мм` или произвольный размер в мм) строит матрицу $3\times 3$, компенсируя наклон камеры и трапецеидальные искажения стены. Также поддерживается режим **«Прямой кадр (2 точки)»**.
+  - **Автодетектор маркера (`detectReferenceMarkerQuad`):** адаптивная сегментация контраста (интегральное изображение + порог Отсу) или захват по клику (`seedNorm`), построение выпуклой оболочки и упрощение до 4 углов с оценкой уверенности и предупреждением о сильном наклоне (`assessHomographyQuality`).
+  - **Интерактивная разметка и лупа 2.5×:** перетаскиваемые полигоны контура стены (`#1D4ED8`), эталона (`#C2410C`) и проёмов окон/дверей (`#047857`) с живыми размерными выносками, круглой лупой 2.5×, генератором демо-фото с перспективной стеной и переносом замеров (`Длина`, `Высота`, `Проёмы`) в разделы `Кирпич и блоки`, `Перегородки ГКЛ`, `Отделка и краска`, `Плитка и клей`.
 
 ---
 
@@ -405,6 +414,7 @@ Workflow **«Build & Release Android APK»** автоматически запу
      - `estimatePdf.ts` (+ `estimatePdf.test.ts`)
      - `guideChecklistPdf.ts` (+ `guideChecklistPdf.test.ts`)
      - `houseProjectPricing.ts` (+ `houseProjectPricing.test.ts`)
+     - `photoMeasureCv.ts` (+ `photoMeasureCv.test.ts`)
      - `projectFile.ts` (+ `projectFile.test.ts`)
      - `siteAnalytics.ts` (+ `siteAnalytics.test.ts`)
      - `siteMap.ts` (+ `siteMap.test.ts`)
@@ -415,7 +425,7 @@ Workflow **«Build & Release Android APK»** автоматически запу
    - Реализовать Express-сервер на порту `3000`: CORS для веб/Capacitor, лимиты `1mb`/`12mb`, `/api/health`, `/api/weather` (Open-Meteo), `/api/guides/generate`, `/api/advice`, `/api/materials/lookup`, `/api/project/analyze` (`responseSchema` + `generateWithRetry`), раздачу `dist/` в production и Vite middleware (`hmr: false, ws: false` + патч `/@vite/client`) в dev.
 6. **Пользовательский интерфейс (`src/hooks/`, `src/components/`, `src/App.tsx`, `src/main.tsx`)**
    - Создать `usePWAInstall.ts` и `PWAInstallButton.tsx`.
-   - Реализовать компоненты: `BlueprintDiagram.tsx`, `UnitConverterPanel.tsx`, `CalculatorView.tsx`, `HouseProjectView.tsx`, `GuidesView.tsx`, `LifehacksView.tsx`, `MaterialsReferenceView.tsx`, `SitesCoordinateMap.tsx`, `SitesView.tsx`, `EstimateDrawer.tsx`, `EstimatePrintSheet.tsx`.
+   - Реализовать компоненты: `BlueprintDiagram.tsx`, `UnitConverterPanel.tsx`, `PhotoWallMeasurePanel.tsx`, `CalculatorView.tsx`, `HouseProjectView.tsx`, `GuidesView.tsx`, `LifehacksView.tsx`, `MaterialsReferenceView.tsx`, `SitesCoordinateMap.tsx`, `SitesView.tsx`, `EstimateDrawer.tsx`, `EstimatePrintSheet.tsx`.
    - Собрать состояние, 5 ключей `localStorage`, 3-зонную шапку, мобильную навигацию `grid-cols-3` и печать в `src/App.tsx`; подключить `registerSW` в `src/main.tsx`.
 7. **Мобильная упаковка Android и CI/CD**
    - Создать `capacitor.config.json`, `ANDROID_GITHUB.md` и `.github/workflows/android-release.yml`.
@@ -424,7 +434,7 @@ Workflow **«Build & Release Android APK»** автоматически запу
    # Проверка типов TypeScript
    npm run lint
 
-   # Прогон всех 47 юнит-тестов
+   # Прогон всех 52 юнит-тестов
    npx tsx --test src/utils/*.test.ts
 
    # Продакшн-сборка фронтенда + генерация Service Worker
@@ -503,3 +513,8 @@ Workflow **«Build & Release Android APK»** автоматически запу
     - **Защита API и экономия квоты:** в `server.ts` внедрены `SlidingWindowRateLimiter` (`15 req/мин` для AI, `45 req/мин` для погоды, HTTP 429 + `Retry-After`), `TtlCache` (кэш 15 мин для `/api/weather` и 30 мин для `/api/guides/generate`, `/api/advice`, `/api/materials/lookup`) и валидация текстовых запросов (`validateTextPrompt`).
     - **Надёжность хранения и PDF:** добавлена межвкладочная синхронизация `localStorage` (`storage` event), `ErrorBoundary` для изоляции сбоев, полный экспорт/импорт рабочей базы в `.json` со схемной проверкой (`backupExport.ts`), а также умный перенос страниц A4 PDF по светлым межстрочным зазорам (`findCleanBreakY`) и адаптивный `scale` (`1.5` на мобильных экранах) в `estimatePdf.ts`.
     - **Полевые функции без внешних зависимостей:** в `SitesView.tsx` добавлены учёт фактического расхода и остатков материалов по смете (`usedQuantity` с кнопками `− / + / Всё`) и подсказки по закупке/хранению с учётом прогноза погоды (`buildWeatherProcurementTips`); в `HouseProjectView.tsx` добавлен финансовый трекер «План / Факт» по этапам с накопительной диаграммой `Recharts` `AreaChart` (`buildHouseBudgetProgress`).
+21. **Инструмент компьютерного зрения «Фото-рулетка стен с одним эталонным маркером» (`photoMeasureCv.ts`, `photoMeasureCv.test.ts`, `PhotoWallMeasurePanel.tsx`, `CalculatorView.tsx`):**
+    - Внедрён полностью автономный CV-инструмент оценки размеров стен по фотографии с одним плоским эталоном (`Лист А4`, `Лист А3`, `Банковская карта`, `Газоблок 600×250` или свой размер) и режимом 2-точечной прямой калибровки.
+    - Реализованы точная 2D-гомография ($3\times 3$ матрица перспективы с оценкой искажений `assessHomographyQuality`) и чистый TypeScript CV-детектор маркеров (`detectReferenceMarkerQuad` на базе интегрального изображения, порога Отсу и упрощения выпуклой оболочки, плюс захват по клику `seedNorm`).
+    - Добавлены перетаскиваемые контуры стены и проёмов (окна/двери), круглая лупа 2.5× для точной наводки на мобильных экранах, генератор тестового фото с перспективной стеной и А4, а также перенос замеров в один клик в разделы `Кирпич и блоки`, `Перегородки ГКЛ`, `Отделка и краска` и `Плитка и клей`.
+
