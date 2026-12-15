@@ -110,7 +110,7 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
       aria-modal="true"
       aria-label="Смета материалов проекта"
     >
-      <div className="w-full max-w-xl bg-white h-full border-l border-slate-200 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className="w-full max-w-xl bg-white h-full border-l border-slate-200 flex flex-col pt-[max(env(safe-area-inset-top),var(--safe-area-inset-top,0px))] pb-[max(env(safe-area-inset-bottom),var(--safe-area-inset-bottom,0px))]">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900">Смета материалов</h2>

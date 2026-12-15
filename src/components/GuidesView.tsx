@@ -11,9 +11,12 @@ import {
   ExternalLink,
   Loader2,
   Trash2,
+  FileDown,
+  CheckCircle2,
 } from 'lucide-react';
 import { CURATED_GUIDES, type ConstructionGuide } from '../data/guidesData';
 import { apiUrl } from '../utils/apiUrl';
+import { exportGuideChecklistToPdf } from '../utils/guideChecklistPdf';
 
 interface GuidesViewProps {
   savedGuides: ConstructionGuide[];
@@ -45,6 +48,9 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
   const [webError, setWebError] = useState<string | null>(null);
   const [webPreviewGuide, setWebPreviewGuide] = useState<ConstructionGuide | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   const filteredGuides = allGuides.filter((g) => {
     if (!searchQuery.trim()) return true;
@@ -91,6 +97,22 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
   };
 
   const isGuideSaved = (id: string) => savedGuides.some((g) => g.id === id);
+
+  const handleExportChecklistPdf = async () => {
+    if (!activeGuide || isExportingPdf) return;
+    setIsExportingPdf(true);
+    setPdfError(null);
+    setPdfNotice(null);
+    try {
+      const filename = await exportGuideChecklistToPdf(activeGuide, completedSteps);
+      setPdfNotice(`PDF чек-лист сохранён: ${filename}`);
+      setTimeout(() => setPdfNotice(null), 3500);
+    } catch (err) {
+      setPdfError(err instanceof Error ? err.message : 'Не удалось сформировать PDF чек-лист.');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -285,21 +307,56 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
                   <p className="text-sm text-slate-600 leading-relaxed">{activeGuide.summary}</p>
                 </div>
 
-                {activeGuide.isWebGenerated && !isGuideSaved(activeGuide.id) && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      onSaveGuide(activeGuide);
-                      setSelectedGuideId(activeGuide.id);
-                      setWebPreviewGuide(null);
-                    }}
-                    className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    data-testid="guide-export-pdf-btn"
+                    onClick={handleExportChecklistPdf}
+                    disabled={isExportingPdf}
+                    aria-label="Скачать PDF чек-лист для контроля работ"
+                    className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
                   >
-                    <Bookmark className="w-3.5 h-3.5 text-[#C2410C]" />
-                    Сохранить в базу
+                    {isExportingPdf ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileDown className="w-3.5 h-3.5" />
+                    )}
+                    {isExportingPdf ? 'Формируем PDF...' : 'PDF чек-лист'}
                   </button>
-                )}
+
+                  {activeGuide.isWebGenerated && !isGuideSaved(activeGuide.id) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveGuide(activeGuide);
+                        setSelectedGuideId(activeGuide.id);
+                        setWebPreviewGuide(null);
+                      }}
+                      className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Bookmark className="w-3.5 h-3.5 text-[#C2410C]" />
+                      Сохранить в базу
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {pdfNotice && (
+                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
+                  <span>{pdfNotice}</span>
+                </div>
+              )}
+
+              {pdfError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-center gap-2"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                  <span>{pdfError}</span>
+                </div>
+              )}
 
               {/* Tools & Materials */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

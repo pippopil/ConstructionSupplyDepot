@@ -4,6 +4,9 @@ import {
   MASONRY_UNITS,
   calculateMasonry,
   calculateFoundationConcrete,
+  calculateFloorScreed,
+  SCREED_MIX_SPECS,
+  SCREED_MESH_SPECS,
   calculateConcreteOrScreed,
   ROOFING_PROFILES,
   calculateRoofing,
@@ -16,6 +19,10 @@ import {
   type BrickThicknessMode,
   type FoundationType,
   type FoundationConcreteGrade,
+  type ScreedMixType,
+  type ScreedMeshType,
+  type ScreedBaseType,
+  type ScreedAreaInputMode,
   type ConcreteMode,
   type ConcreteGrade,
   type RoofingAreaInputMode,
@@ -37,7 +44,8 @@ interface CalculatorViewProps {
 const TABS: Array<{ id: CalculatorTabId; label: string; subtitle: string }> = [
   { id: 'masonry', label: 'Кирпич и блоки', subtitle: 'Стены, перегородки, клей/раствор' },
   { id: 'foundation', label: 'Бетон фундамента', subtitle: 'Лента и плита, запас 5–10%' },
-  { id: 'concrete', label: 'Бетон и стяжка', subtitle: 'Полы, ЦПС, базовые объёмы' },
+  { id: 'screed', label: 'Стяжка пола', subtitle: 'Пескобетон, сетка, лента' },
+  { id: 'concrete', label: 'Бетон и раствор', subtitle: 'Плита, отмостка, самомес' },
   { id: 'roofing', label: 'Кровля и скаты', subtitle: 'Металлочерепица, профнастил' },
   { id: 'drywall', label: 'Перегородки ГКЛ', subtitle: 'Профили ПН/ПС, листы, минвата' },
   { id: 'finishing', label: 'Отделка и краска', subtitle: 'Смеси, маяки, грунт' },
@@ -88,11 +96,24 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   const [fndGrade, setFndGrade] = useState<FoundationConcreteGrade>('M300');
   const [fndReserve, setFndReserve] = useState(7);
 
+  // 2b. Floor Screed state (sand-concrete, mesh, damper tape)
+  const [screedAreaMode, setScreedAreaMode] = useState<ScreedAreaInputMode>('by_area');
+  const [screedAreaM2, setScreedAreaM2] = useState(20);
+  const [screedCustomPerimM, setScreedCustomPerimM] = useState(0);
+  const [screedLenM, setScreedLenM] = useState(5);
+  const [screedWidM, setScreedWidM] = useState(4);
+  const [screedThicknessMm, setScreedThicknessMm] = useState(50);
+  const [screedMixType, setScreedMixType] = useState<ScreedMixType>('sand_concrete_m300');
+  const [screedBagKg, setScreedBagKg] = useState<25 | 40 | 50>(40);
+  const [screedMeshType, setScreedMeshType] = useState<ScreedMeshType>('mesh_100_3');
+  const [screedBaseType, setScreedBaseType] = useState<ScreedBaseType>('floating_film');
+  const [screedReserve, setScreedReserve] = useState(5);
+
   // 3. Concrete & Screed state
-  const [concreteMode, setConcreteMode] = useState<ConcreteMode>('screed');
+  const [concreteMode, setConcreteMode] = useState<ConcreteMode>('slab');
   const [concLengthM, setConcLengthM] = useState(5);
   const [concWidthM, setConcWidthM] = useState(4);
-  const [concThicknessCm, setConcThicknessCm] = useState(5);
+  const [concThicknessCm, setConcThicknessCm] = useState(15);
   const [concGrade, setConcGrade] = useState<ConcreteGrade>('M300');
   const [concBagKg, setConcBagKg] = useState<25 | 40 | 50>(25);
   const [concReserve, setConcReserve] = useState(5);
@@ -207,6 +228,36 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       fndRibsDepthCm,
       fndGrade,
       fndReserve,
+    ]
+  );
+
+  const screedRes = useMemo(
+    () =>
+      calculateFloorScreed({
+        areaInputMode: screedAreaMode,
+        areaM2: screedAreaM2,
+        customPerimeterM: screedCustomPerimM,
+        lengthM: screedLenM,
+        widthM: screedWidM,
+        thicknessMm: screedThicknessMm,
+        mixType: screedMixType,
+        bagWeightKg: screedBagKg,
+        meshType: screedMeshType,
+        baseType: screedBaseType,
+        reservePercent: screedReserve,
+      }),
+    [
+      screedAreaMode,
+      screedAreaM2,
+      screedCustomPerimM,
+      screedLenM,
+      screedWidM,
+      screedThicknessMm,
+      screedMixType,
+      screedBagKg,
+      screedMeshType,
+      screedBaseType,
+      screedReserve,
     ]
   );
 
@@ -425,6 +476,25 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
             meta: `V = ${foundationRes.volumeWithReserveM3} м³ · ${fndGrade}`,
           },
         };
+      case 'screed':
+        return {
+          defaultTitle: `Стяжка пола ${screedRes.areaM2} м² (слой ${screedRes.thicknessMm} мм)`,
+          objectTypeLabel: 'Стяжка пола',
+          dimensionsSummary: `S = ${screedRes.areaM2} м², слой ${screedRes.thicknessMm} мм, периметр ${screedRes.perimeterM} м`,
+          lines: screedRes.summaryLines,
+          kpis: [
+            { label: `Пескобетон (${screedBagKg} кг)`, value: String(screedRes.bagsCount), unit: 'меш.' },
+            { label: 'Армир. сетка', value: String(screedRes.meshSheets2m2), unit: 'карт (2 м²)' },
+            { label: 'Демпферная лента', value: String(screedRes.damperTapeMeters), unit: 'пог. м' },
+            { label: 'Объём раствора', value: String(screedRes.volumeWithReserveM3), unit: 'м³' },
+          ],
+          diagram: {
+            primary: `S = ${screedRes.areaM2} м²`,
+            secondary: `h = ${screedRes.thicknessMm} мм`,
+            tertiary: `лента ${screedRes.damperTapeMeters} м`,
+            meta: `${screedRes.bagsCount} меш. · ${screedRes.meshSheets2m2} карт · ${screedRes.damperTapeMeters} м`,
+          },
+        };
       case 'concrete':
         return {
           defaultTitle:
@@ -588,6 +658,8 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
     fndRibsLenM,
     fndGrade,
     foundationRes,
+    screedRes,
+    screedBagKg,
     concreteMode,
     concLengthM,
     concWidthM,
@@ -678,7 +750,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       <div
         role="tablist"
         aria-label="Тип строительного объекта"
-        className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2"
       >
         {TABS.map((tab) => {
           const isActive = activeTab === tab.id;
@@ -733,10 +805,22 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                   setFndRibsDepthCm(20);
                   setFndGrade('M300');
                   setFndReserve(7);
+                } else if (activeTab === 'screed') {
+                  setScreedAreaMode('by_area');
+                  setScreedAreaM2(20);
+                  setScreedCustomPerimM(0);
+                  setScreedLenM(5);
+                  setScreedWidM(4);
+                  setScreedThicknessMm(50);
+                  setScreedMixType('sand_concrete_m300');
+                  setScreedBagKg(40);
+                  setScreedMeshType('mesh_100_3');
+                  setScreedBaseType('floating_film');
+                  setScreedReserve(5);
                 } else if (activeTab === 'concrete') {
                   setConcLengthM(5);
                   setConcWidthM(4);
-                  setConcThicknessCm(5);
+                  setConcThicknessCm(15);
                   setConcReserve(5);
                 } else if (activeTab === 'roofing') {
                   setRoofProfileId('metal_tile_monterrey');
@@ -1085,6 +1169,200 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                 <div className="text-[11px] text-slate-500 font-mono tabular-nums">
                   Для самомеса: цемент ПЦ500 — {foundationRes.cementBags50kg} меш. (50 кг) · песок {foundationRes.sandM3} м³ · щебень {foundationRes.gravelM3} м³
                 </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'screed' && (
+            <div className="space-y-4">
+              <div>
+                <span className="block text-xs font-medium text-slate-700 mb-1.5">Способ задания помещения</span>
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg">
+                  {(
+                    [
+                      { id: 'by_area', label: 'По площади (м²)' },
+                      { id: 'by_dimensions', label: 'Длина × ширина' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setScreedAreaMode(opt.id)}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        screedAreaMode === opt.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {screedAreaMode === 'by_area' ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberField
+                    id="screed-area"
+                    label="Площадь помещения (м²)"
+                    value={screedAreaM2}
+                    min={0.5}
+                    step={0.5}
+                    onChange={setScreedAreaM2}
+                  />
+                  <NumberField
+                    id="screed-perim"
+                    label="Периметр стен (м, 0 = авто)"
+                    value={screedCustomPerimM}
+                    min={0}
+                    step={0.5}
+                    onChange={setScreedCustomPerimM}
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberField
+                    id="screed-len"
+                    label="Длина помещения (м)"
+                    value={screedLenM}
+                    min={0.5}
+                    step={0.1}
+                    onChange={setScreedLenM}
+                  />
+                  <NumberField
+                    id="screed-wid"
+                    label="Ширина помещения (м)"
+                    value={screedWidM}
+                    min={0.5}
+                    step={0.1}
+                    onChange={setScreedWidM}
+                  />
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberField
+                    id="screed-thickness-mm"
+                    label="Толщина слоя стяжки (мм)"
+                    value={screedThicknessMm}
+                    min={10}
+                    max={200}
+                    step={5}
+                    onChange={setScreedThicknessMm}
+                  />
+                  <NumberField
+                    id="screed-reserve"
+                    label="Запас на неровности (%)"
+                    value={screedReserve}
+                    min={0}
+                    max={25}
+                    step={1}
+                    onChange={setScreedReserve}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { mm: 30, label: '30 мм · мин. слой' },
+                    { mm: 50, label: '50 мм · стандарт' },
+                    { mm: 70, label: '70 мм · тёплый пол' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.mm}
+                      type="button"
+                      onClick={() => setScreedThicknessMm(preset.mm)}
+                      className={`py-1 px-2.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap ${
+                        screedThicknessMm === preset.mm
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label htmlFor="screed-mix" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Смесь (пескобетон / ЦПС)
+                  </label>
+                  <select
+                    id="screed-mix"
+                    value={screedMixType}
+                    onChange={(e) => setScreedMixType(e.target.value as ScreedMixType)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30 focus:border-[#C2410C]"
+                  >
+                    {(Object.keys(SCREED_MIX_SPECS) as ScreedMixType[]).map((key) => (
+                      <option key={key} value={key}>
+                        {SCREED_MIX_SPECS[key].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="screed-bag" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Вес мешка
+                  </label>
+                  <select
+                    id="screed-bag"
+                    value={screedBagKg}
+                    onChange={(e) => setScreedBagKg(Number(e.target.value) as 25 | 40 | 50)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value={25}>25 кг</option>
+                    <option value={40}>40 кг</option>
+                    <option value={50}>50 кг</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="screed-mesh" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Армирующая сетка
+                </label>
+                <select
+                  id="screed-mesh"
+                  value={screedMeshType}
+                  onChange={(e) => setScreedMeshType(e.target.value as ScreedMeshType)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30 focus:border-[#C2410C]"
+                >
+                  {(Object.keys(SCREED_MESH_SPECS) as ScreedMeshType[]).map((key) => (
+                    <option key={key} value={key}>
+                      {SCREED_MESH_SPECS[key].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <span className="block text-xs font-medium text-slate-700 mb-1.5">Подготовка основания</span>
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg">
+                  {(
+                    [
+                      { id: 'floating_film', label: 'Плавающая (на плёнке)' },
+                      { id: 'bonded_primer', label: 'Контактная (на грунтовке)' },
+                    ] as const
+                  ).map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setScreedBaseType(b.id)}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors text-center leading-tight ${
+                        screedBaseType === b.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-500 font-mono tabular-nums bg-slate-50 border border-slate-200/80 rounded-md px-3 py-2">
+                Пескобетон {screedRes.dryMixKg} кг · вода для затворения ~{screedRes.waterLiters} л · периметр {screedRes.perimeterM} м
               </div>
             </div>
           )}

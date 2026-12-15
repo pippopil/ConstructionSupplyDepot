@@ -1394,6 +1394,179 @@ export function calculateRoofing(input: RoofingInput): RoofingResult {
   };
 }
 
+export type ScreedMixType = 'sand_concrete_m300' | 'cps_m200' | 'cps_m150';
+export type ScreedMeshType = 'mesh_100_3' | 'mesh_50_3' | 'mesh_100_4' | 'none';
+export type ScreedBaseType = 'floating_film' | 'bonded_primer';
+export type ScreedAreaInputMode = 'by_area' | 'by_dimensions';
+
+export const SCREED_MIX_SPECS: Record<
+  ScreedMixType,
+  { label: string; kgPerM3: number; waterLPerKg: number }
+> = {
+  sand_concrete_m300: {
+    label: 'Пескобетон М300 (универсальный / высокопрочный)',
+    kgPerM3: 1950,
+    waterLPerKg: 0.15,
+  },
+  cps_m200: {
+    label: 'Сухая смесь ЦПС М200 (жилые помещения)',
+    kgPerM3: 1850,
+    waterLPerKg: 0.16,
+  },
+  cps_m150: {
+    label: 'Сухая смесь ЦПС М150 (выравнивающая стяжка)',
+    kgPerM3: 1800,
+    waterLPerKg: 0.16,
+  },
+};
+
+export const SCREED_MESH_SPECS: Record<
+  ScreedMeshType,
+  { label: string; shortLabel: string }
+> = {
+  mesh_100_3: { label: 'Сетка сварная Вр-1 100×100 мм Ø3 мм (карта 1×2 м)', shortLabel: '100×100 Ø3 мм' },
+  mesh_50_3: { label: 'Сетка сварная Вр-1 50×50 мм Ø3 мм (под тёплый пол / нагрузку)', shortLabel: '50×50 Ø3 мм' },
+  mesh_100_4: { label: 'Сетка дорожная 100×100 мм Ø4 мм (гараж / тяжёлый пол)', shortLabel: '100×100 Ø4 мм' },
+  none: { label: 'Без металлической сетки (с фиброволокном)', shortLabel: 'Без сетки' },
+};
+
+export interface FloorScreedInput {
+  areaInputMode: ScreedAreaInputMode;
+  areaM2: number;
+  customPerimeterM: number;
+  lengthM: number;
+  widthM: number;
+  thicknessMm: number;
+  mixType: ScreedMixType;
+  bagWeightKg: 25 | 40 | 50;
+  meshType: ScreedMeshType;
+  baseType: ScreedBaseType;
+  reservePercent: number;
+}
+
+export interface FloorScreedResult {
+  areaM2: number;
+  perimeterM: number;
+  thicknessMm: number;
+  volumeM3: number;
+  volumeWithReserveM3: number;
+  dryMixKg: number;
+  bagsCount: number;
+  waterLiters: number;
+  meshAreaM2: number;
+  meshSheets2m2: number;
+  meshChairsCount: number;
+  damperTapeMeters: number;
+  damperTapeRolls25m: number;
+  underlayFilmM2: number;
+  primerLiters: number;
+  summaryLines: EstimateLineItem[];
+}
+
+export function calculateFloorScreed(input: FloorScreedInput): FloorScreedResult {
+  const thicknessMm = Math.min(200, Math.max(10, input.thicknessMm));
+  const thicknessM = thicknessMm / 1000;
+  const reserve = Math.min(25, Math.max(0, input.reservePercent));
+
+  let areaM2 = 0;
+  let perimeterM = 0;
+
+  if (input.areaInputMode === 'by_dimensions') {
+    const lengthM = Math.max(0.5, input.lengthM);
+    const widthM = Math.max(0.5, input.widthM);
+    areaM2 = round2(lengthM * widthM);
+    perimeterM = round2(2 * (lengthM + widthM));
+  } else {
+    areaM2 = round2(Math.max(0.5, input.areaM2));
+    perimeterM =
+      input.customPerimeterM > 0
+        ? round2(input.customPerimeterM)
+        : round2(4 * Math.sqrt(areaM2));
+  }
+
+  const volumeM3 = round2(areaM2 * thicknessM);
+  const volumeWithReserveM3 = round2(volumeM3 * (1 + reserve / 100));
+
+  const mixSpec = SCREED_MIX_SPECS[input.mixType];
+  const dryMixKg = Math.ceil(volumeWithReserveM3 * mixSpec.kgPerM3);
+  const bagsCount = Math.ceil(dryMixKg / input.bagWeightKg);
+  const waterLiters = Math.ceil(dryMixKg * mixSpec.waterLPerKg);
+
+  // Reinforcing mesh: +12% overlap across sheets, standard card 1x2m (2 m2)
+  const hasMesh = input.meshType !== 'none';
+  const meshAreaM2 = hasMesh ? Math.ceil(areaM2 * 1.12) : 0;
+  const meshSheets2m2 = hasMesh ? Math.ceil(meshAreaM2 / 2) : 0;
+  const meshChairsCount = hasMesh ? Math.ceil(areaM2 * 4) : 0;
+
+  // Perimeter damper tape +5% allowance
+  const damperTapeMeters = Math.ceil(perimeterM * 1.05);
+  const damperTapeRolls25m = Math.max(1, Math.ceil(damperTapeMeters / 25));
+
+  const underlayFilmM2 = input.baseType === 'floating_film' ? Math.ceil(areaM2 * 1.15) : 0;
+  const primerLiters = input.baseType === 'bonded_primer' ? Math.ceil(areaM2 * 0.25) : 0;
+
+  const summaryLines: EstimateLineItem[] = [
+    {
+      name: `${mixSpec.label.split('(')[0].trim()}`,
+      quantity: bagsCount,
+      unit: `меш. (${input.bagWeightKg} кг)`,
+      note: `слой ${thicknessMm} мм на ${areaM2} м² · всего ${dryMixKg} кг (${volumeWithReserveM3} м³), запас ${reserve}%`,
+    },
+    ...(hasMesh
+      ? [
+          {
+            name: SCREED_MESH_SPECS[input.meshType].label,
+            quantity: meshSheets2m2,
+            unit: 'карт (2 м²)',
+            note: `покрытие ${meshAreaM2} м² с перехлёстом 12% (+ ${meshChairsCount} фиксаторов)`,
+          },
+        ]
+      : []),
+    {
+      name: `Демпферная лента 100×8 мм по периметру`,
+      quantity: damperTapeMeters,
+      unit: 'пог. м',
+      note: `периметр ${perimeterM} м + 5% запас (~${damperTapeRolls25m} рул. по 25 м)`,
+    },
+    ...(underlayFilmM2 > 0
+      ? [
+          {
+            name: 'Плёнка полиэтиленовая 150–200 мкм (подложка)',
+            quantity: underlayFilmM2,
+            unit: 'м²',
+            note: 'укладка с перехлёстом полотен 15% и заводом на стены',
+          },
+        ]
+      : [
+          {
+            name: 'Грунтовка глубокого проникновения (контактный слой)',
+            quantity: primerLiters,
+            unit: 'л',
+            note: 'расход ~0.25 л/м² по обеспыленной плите',
+          },
+        ]),
+  ];
+
+  return {
+    areaM2,
+    perimeterM,
+    thicknessMm,
+    volumeM3,
+    volumeWithReserveM3,
+    dryMixKg,
+    bagsCount,
+    waterLiters,
+    meshAreaM2,
+    meshSheets2m2,
+    meshChairsCount,
+    damperTapeMeters,
+    damperTapeRolls25m,
+    underlayFilmM2,
+    primerLiters,
+    summaryLines,
+  };
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }

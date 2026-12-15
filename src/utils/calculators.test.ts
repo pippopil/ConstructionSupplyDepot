@@ -390,4 +390,56 @@ test('calculateRoofing handles direct slope area mode and corrugated profile ove
   assert.ok(highOverlap.purchaseTotalAreaM2 > lowOverlap.purchaseTotalAreaM2);
 });
 
+import { calculateFloorScreed } from './calculators';
 
+test('calculateFloorScreed computes sand-concrete bags, welded mesh sheets, and damper tape by room area and layer thickness', () => {
+  const res = calculateFloorScreed({
+    areaInputMode: 'by_area',
+    areaM2: 25,
+    customPerimeterM: 0,
+    lengthM: 5,
+    widthM: 5,
+    thicknessMm: 50,
+    mixType: 'sand_concrete_m300',
+    bagWeightKg: 40,
+    meshType: 'mesh_100_3',
+    baseType: 'floating_film',
+    reservePercent: 10,
+  });
+
+  // 25 m2 * 0.05m = 1.25 m3; +10% = 1.38 m3; 1.38 * 1950 = 2691 kg => 68 bags (40kg)
+  assert.equal(res.areaM2, 25);
+  assert.equal(res.perimeterM, 20);
+  assert.equal(res.volumeM3, 1.25);
+  assert.equal(res.volumeWithReserveM3, 1.38);
+  assert.equal(res.dryMixKg, 2691);
+  assert.equal(res.bagsCount, 68);
+  assert.equal(res.meshAreaM2, Math.ceil(25 * 1.12));
+  assert.equal(res.meshSheets2m2, Math.ceil(res.meshAreaM2 / 2));
+  assert.equal(res.damperTapeMeters, 21);
+  assert.ok(res.underlayFilmM2 >= 28);
+});
+
+test('calculateFloorScreed handles dimensions mode, custom mesh=none, and bonded primer option', () => {
+  const res = calculateFloorScreed({
+    areaInputMode: 'by_dimensions',
+    areaM2: 10,
+    customPerimeterM: 0,
+    lengthM: 6,
+    widthM: 4,
+    thicknessMm: 40,
+    mixType: 'cps_m200',
+    bagWeightKg: 25,
+    meshType: 'none',
+    baseType: 'bonded_primer',
+    reservePercent: 5,
+  });
+
+  assert.equal(res.areaM2, 24);
+  assert.equal(res.perimeterM, 20);
+  assert.equal(res.damperTapeMeters, 21);
+  assert.equal(res.meshAreaM2, 0);
+  assert.equal(res.meshSheets2m2, 0);
+  assert.equal(res.underlayFilmM2, 0);
+  assert.equal(res.primerLiters, 6);
+});

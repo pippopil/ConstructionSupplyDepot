@@ -48,8 +48,19 @@ test('isLocalNativeWebView detects standalone Capacitor APK without VITE_API_BAS
   );
   assert.equal(
     isLocalNativeWebView({
+      protocol: 'https:',
+      hostname: 'localhost',
+      port: '',
+      hasNativeBridge: false,
+      configuredBaseUrl: '',
+    }),
+    true
+  );
+  assert.equal(
+    isLocalNativeWebView({
       protocol: 'http:',
       hostname: 'localhost',
+      port: '3000',
       hasNativeBridge: false,
       configuredBaseUrl: '',
     }),

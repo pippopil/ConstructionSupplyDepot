@@ -276,8 +276,8 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
       return;
     }
 
-    // Standalone Android APK without a configured external backend URL cannot reach /api/*
-    if (isStandaloneNativeWithoutApi()) {
+    // Standalone Android APK without a configured external backend URL or offline browser cannot reach /api/*
+    if (isStandaloneNativeWithoutApi() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       const hasTextInput =
         briefText.trim().length >= 10 || (selectedFile !== null && isTextProjectMime(selectedFile.mimeType));
       if (hasTextInput) {
@@ -286,7 +286,9 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
       }
       setOfflineFallbackReady(true);
       setAnalyzeError(
-        'В автономной Android-сборке (APK) не подключён внешний сервер для ИИ-распознавания фото и PDF. Добавьте текстовое описание дома выше или рассчитайте смету и шаги по параметрам на устройстве.'
+        isStandaloneNativeWithoutApi()
+          ? 'В автономной Android-сборке (APK) не подключён внешний сервер для ИИ-распознавания фото и PDF. Добавьте краткое текстовое описание дома выше или рассчитайте смету и шаги по параметрам на устройстве.'
+          : 'Нет подключения к интернету для облачного ИИ-анализа изображения. Добавьте текстовое описание или выполните расчёт по параметрам на устройстве.'
       );
       return;
     }
@@ -326,31 +328,31 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
       }
 
       if (!resp.ok || !payload?.analysis) {
+        setOfflineFallbackReady(true);
         if (payload?.error) {
           setAnalyzeError(payload.error);
         } else if (resp.status === 404) {
-          setOfflineFallbackReady(true);
           setAnalyzeError(
-            'Сервер анализа недоступен по текущему адресу (404). В автономном APK используйте текстовое описание или расчёт по параметрам ниже.'
+            'Сервер анализа недоступен по текущему адресу (404). Используйте текстовое описание или расчёт по параметрам ниже.'
           );
         } else if (resp.status === 413) {
-          setAnalyzeError('Загруженный файл превышает допустимый размер для передачи на сервер. Попробуйте уменьшить изображение.');
-        } else if (resp.status === 502 || resp.status === 504) {
+          setAnalyzeError('Загруженный файл превышает допустимый размер для передачи на сервер. Попробуйте уменьшить изображение или рассчитайте смету по параметрам.');
+        } else if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
           setAnalyzeError(
-            `Сервер анализа не успел ответить вовремя (код ${resp.status}). Повторите запрос или уменьшите размер файла.`
+            `Сервис облачного ИИ-анализа временно перегружен (код ${resp.status}). Повторите запрос или рассчитайте смету по параметрам на устройстве.`
           );
         } else {
-          setAnalyzeError(`Не удалось выполнить разбор проекта (HTTP ${resp.status}).`);
+          setAnalyzeError(`Не удалось выполнить разбор проекта (HTTP ${resp.status}). Вы можете выполнить расчёт по параметрам ниже.`);
         }
         return;
       }
 
       applyAnalyzedProject(payload.analysis);
     } catch (err) {
+      setOfflineFallbackReady(true);
       if (err instanceof DOMException && err.name === 'AbortError') {
-        setAnalyzeError('Превышено время ожидания ответа от сервера анализа. Повторите попытку.');
+        setAnalyzeError('Превышено время ожидания ответа от сервера анализа. Повторите попытку или рассчитайте по параметрам.');
       } else {
-        setOfflineFallbackReady(true);
         setAnalyzeError(
           'Нет связи с сервером анализа проекта. Проверьте интернет или выполните автономный расчёт по параметрам на устройстве.'
         );
@@ -569,17 +571,25 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
             {analyzeError && (
               <div
                 role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800 space-y-2"
+                className={`rounded-lg border px-3 py-2.5 text-xs space-y-2 ${
+                  offlineFallbackReady
+                    ? 'border-amber-200 bg-amber-50 text-amber-900'
+                    : 'border-red-200 bg-red-50 text-red-800'
+                }`}
               >
                 <div className="flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <AlertCircle
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      offlineFallbackReady ? 'text-amber-600' : 'text-red-600'
+                    }`}
+                  />
                   <span>{analyzeError}</span>
                 </div>
                 {offlineFallbackReady && (
                   <button
                     type="button"
                     onClick={runOfflineLocalCalculation}
-                    className="w-full py-1.5 px-3 rounded-md bg-white border border-red-300 hover:bg-red-100/60 text-red-900 font-semibold text-xs transition-colors"
+                    className="w-full py-2 px-3 rounded-md bg-white border border-amber-300 hover:bg-amber-100/60 text-amber-950 font-semibold text-xs transition-colors"
                   >
                     Рассчитать смету и шаги по параметрам (офлайн)
                   </button>

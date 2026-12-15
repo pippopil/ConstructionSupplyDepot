@@ -83,8 +83,8 @@ export function buildEstimateFilename(prefix: string, extension: 'txt' | 'pdf'):
   const safeSlug = prefix
     .toLowerCase()
     .replace(/[^a-zа-яё0-9]+/gi, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
+    .slice(0, 40)
+    .replace(/^-+|-+$/g, '');
   const datePart = new Date().toISOString().slice(0, 10);
   return `${safeSlug || 'smeta-stroybaza'}-${datePart}.${extension}`;
 }

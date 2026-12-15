@@ -3,6 +3,7 @@ import React from 'react';
 export type CalculatorTabId =
   | 'masonry'
   | 'foundation'
+  | 'screed'
   | 'concrete'
   | 'roofing'
   | 'drywall'
@@ -354,6 +355,37 @@ export const BlueprintDiagram: React.FC<BlueprintDiagramProps> = ({
                   )}
                 </>
               )}
+            </g>
+          )}
+
+          {mode === 'screed' && (
+            <g>
+              {/* Side walls & floor slab substrate */}
+              <rect x="34" y="26" width="16" height="84" fill="#CBD5E1" stroke="#475569" strokeWidth="1.2" />
+              <rect x="310" y="26" width="16" height="84" fill="#CBD5E1" stroke="#475569" strokeWidth="1.2" />
+              <rect x="34" y="96" width="292" height="14" fill="#94A3B8" stroke="#475569" strokeWidth="1.2" />
+              {/* Damper tape along left and right wall perimeter */}
+              <rect x="50" y="42" width="7" height="54" fill="#FDE68A" stroke="#D97706" strokeWidth="1" />
+              <rect x="303" y="42" width="7" height="54" fill="#FDE68A" stroke="#D97706" strokeWidth="1" />
+              {/* Screed mortar layer */}
+              <rect x="57" y="54" width="246" height="42" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1.5" />
+              {/* Underlayment line */}
+              <line x1="57" y1="94" x2="303" y2="94" stroke="#1D4ED8" strokeWidth="1.5" />
+              {/* Welded reinforcing mesh inside screed */}
+              <line x1="65" y1="74" x2="295" y2="74" stroke="#C2410C" strokeWidth="1.3" strokeDasharray="5 2" />
+              {[82, 122, 162, 202, 242, 282].map((x) => (
+                <circle key={x} cx={x} cy="74" r="2.2" fill="#C2410C" />
+              ))}
+              {/* Callouts */}
+              <text x="86" y="42" textAnchor="start" className="fill-amber-700 text-[8.5px] font-mono">
+                Демпферная лента
+              </text>
+              <text x="180" y="66" textAnchor="middle" className="fill-slate-800 text-[8.5px] font-mono">
+                Пескобетон + сетка
+              </text>
+              <text x="180" y="128" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
+                {primaryLabel} · {secondaryLabel}{tertiaryLabel ? ` · ${tertiaryLabel}` : ''}
+              </text>
             </g>
           )}
         </svg>

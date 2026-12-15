@@ -162,21 +162,12 @@ export function buildEstimatePdfHtml(
 </html>`;
 }
 
-export async function exportEstimateToPdf(
-  items: SavedEstimateBlock[],
-  options: EstimateExportOptions = {}
-): Promise<string> {
+export async function exportHtmlToA4Pdf(html: string, filename: string): Promise<string> {
   const [{ jsPDF }, html2canvasModule] = await Promise.all([
     import('jspdf'),
     import('html2canvas'),
   ]);
   const html2canvas = html2canvasModule.default;
-
-  const html = buildEstimatePdfHtml(items, options);
-  const filename = buildEstimateFilename(
-    options.siteName ? `smeta-${options.siteName}` : 'smeta-stroybaza',
-    'pdf'
-  );
 
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
@@ -282,4 +273,16 @@ export async function exportEstimateToPdf(
       iframe.parentNode.removeChild(iframe);
     }
   }
+}
+
+export async function exportEstimateToPdf(
+  items: SavedEstimateBlock[],
+  options: EstimateExportOptions = {}
+): Promise<string> {
+  const html = buildEstimatePdfHtml(items, options);
+  const filename = buildEstimateFilename(
+    options.siteName ? `smeta-${options.siteName}` : 'smeta-stroybaza',
+    'pdf'
+  );
+  return exportHtmlToA4Pdf(html, filename);
 }

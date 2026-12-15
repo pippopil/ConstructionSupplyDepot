@@ -22,6 +22,7 @@ export function apiUrl(path: string): string {
 export function isLocalNativeWebView(params: {
   protocol?: string;
   hostname?: string;
+  port?: string;
   hasNativeBridge?: boolean;
   configuredBaseUrl?: string;
 }): boolean {
@@ -30,7 +31,11 @@ export function isLocalNativeWebView(params: {
   }
   const protocol = (params.protocol ?? '').toLowerCase();
   const hostname = (params.hostname ?? '').toLowerCase();
+  const port = (params.port ?? '').trim();
   if (protocol === 'capacitor:' || protocol === 'file:') {
+    return true;
+  }
+  if (protocol === 'https:' && (hostname === 'localhost' || hostname === '127.0.0.1') && !port) {
     return true;
   }
   return Boolean(params.hasNativeBridge) && (hostname === 'localhost' || hostname === '127.0.0.1');
@@ -45,6 +50,7 @@ export function isStandaloneNativeWithoutApi(): boolean {
   return isLocalNativeWebView({
     protocol: window.location?.protocol,
     hostname: window.location?.hostname,
+    port: window.location?.port,
     hasNativeBridge,
     configuredBaseUrl: getConfiguredApiBaseUrl(),
   });
