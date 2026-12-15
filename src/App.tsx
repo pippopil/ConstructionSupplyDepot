@@ -8,10 +8,13 @@ import { HouseProjectView } from './components/HouseProjectView';
 import { EstimateDrawer } from './components/EstimateDrawer';
 import { EstimatePrintSheet } from './components/EstimatePrintSheet';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import type { CalculatorTabId } from './components/BlueprintDiagram';
 import type { ConstructionSite, SavedEstimateBlock } from './types/estimate';
 import type { ConstructionGuide } from './data/guidesData';
 import type { AnalyzedHouseProject, HouseProjectParams } from './utils/houseProjectPricing';
+import { buildWorkspaceBackupJson, parseWorkspaceBackupJson } from './utils/backupExport';
+import { downloadTextFile } from './utils/estimateExport';
 
 type MainSection = 'calculator' | 'house' | 'guides' | 'lifehacks' | 'reference' | 'sites';
 
@@ -128,6 +131,7 @@ export default function App() {
     params: HouseProjectParams;
     analysis: AnalyzedHouseProject | null;
     completedStepMap: Record<string, boolean>;
+    actualStepCosts: Record<string, number>;
   }>(() => {
     try {
       const raw = localStorage.getItem(HOUSE_PROJECT_STORAGE_KEY);
@@ -136,11 +140,13 @@ export default function App() {
           params?: HouseProjectParams;
           analysis?: AnalyzedHouseProject | null;
           completedStepMap?: Record<string, boolean>;
+          actualStepCosts?: Record<string, number>;
         };
         return {
           params: parsed.params ?? DEFAULT_HOUSE_PARAMS,
           analysis: parsed.analysis ?? null,
           completedStepMap: parsed.completedStepMap ?? {},
+          actualStepCosts: parsed.actualStepCosts ?? {},
         };
       }
     } catch {
@@ -150,6 +156,7 @@ export default function App() {
       params: DEFAULT_HOUSE_PARAMS,
       analysis: null,
       completedStepMap: {},
+      actualStepCosts: {},
     };
   });
 
@@ -199,6 +206,68 @@ export default function App() {
       // Ignore quota errors
     }
   }, [houseState]);
+
+  useEffect(() => {
+    const handleStorageSync = (e: StorageEvent) => {
+      if (!e.key || e.newValue === null) return;
+      try {
+        if (e.key === ESTIMATE_STORAGE_KEY) {
+          setEstimateItems(JSON.parse(e.newValue) as SavedEstimateBlock[]);
+        } else if (e.key === SITES_STORAGE_KEY) {
+          setSites(JSON.parse(e.newValue) as ConstructionSite[]);
+        } else if (e.key === SAVED_GUIDES_STORAGE_KEY) {
+          setSavedGuides(JSON.parse(e.newValue) as ConstructionGuide[]);
+        } else if (e.key === COMPLETED_STEPS_STORAGE_KEY) {
+          setCompletedSteps(JSON.parse(e.newValue) as Record<string, boolean>);
+        } else if (e.key === HOUSE_PROJECT_STORAGE_KEY) {
+          const parsed = JSON.parse(e.newValue) as {
+            params?: HouseProjectParams;
+            analysis?: AnalyzedHouseProject | null;
+            completedStepMap?: Record<string, boolean>;
+            actualStepCosts?: Record<string, number>;
+          };
+          setHouseState({
+            params: parsed.params ?? DEFAULT_HOUSE_PARAMS,
+            analysis: parsed.analysis ?? null,
+            completedStepMap: parsed.completedStepMap ?? {},
+            actualStepCosts: parsed.actualStepCosts ?? {},
+          });
+        }
+      } catch {
+        // Ignore malformed external tab payloads
+      }
+    };
+    window.addEventListener('storage', handleStorageSync);
+    return () => window.removeEventListener('storage', handleStorageSync);
+  }, []);
+
+  const handleExportBackup = () => {
+    const json = buildWorkspaceBackupJson({
+      estimateItems,
+      sites,
+      savedGuides,
+      completedSteps,
+      houseState,
+    });
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`stroybaza-backup-${dateStamp}.json`, json, 'application/json;charset=utf-8');
+  };
+
+  const handleImportBackup = (rawText: string): { ok: true } | { ok: false; error: string } => {
+    const result = parseWorkspaceBackupJson(rawText, DEFAULT_HOUSE_PARAMS);
+    if (!result.ok) return result;
+    setEstimateItems(result.data.estimateItems);
+    setSites(result.data.sites);
+    setSavedGuides(result.data.savedGuides);
+    setCompletedSteps(result.data.completedSteps);
+    setHouseState({
+      params: result.data.houseState.params,
+      analysis: result.data.houseState.analysis,
+      completedStepMap: result.data.houseState.completedStepMap,
+      actualStepCosts: result.data.houseState.actualStepCosts ?? {},
+    });
+    return { ok: true };
+  };
 
   const handleAddToEstimate = (block: Omit<SavedEstimateBlock, 'id' | 'createdAt'>) => {
     const newItem: SavedEstimateBlock = {
@@ -390,68 +459,82 @@ export default function App() {
 
         {/* Main Content Viewport */}
         <main className="flex-1 max-w-[1240px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
-          {section === 'calculator' && (
-            <CalculatorView initialTab={calcTab} onAddToEstimate={handleAddToEstimate} />
-          )}
-          {section === 'house' && (
-            <HouseProjectView
-              params={houseState.params}
-              analysis={houseState.analysis}
-              completedStepMap={houseState.completedStepMap}
-              onChangeParams={(nextParams) =>
-                setHouseState((prev) => ({ ...prev, params: nextParams }))
-              }
-              onSetAnalysis={(nextAnalysis) =>
-                setHouseState((prev) => ({ ...prev, analysis: nextAnalysis }))
-              }
-              onToggleStepDone={(stepKey) =>
-                setHouseState((prev) => ({
-                  ...prev,
-                  completedStepMap: {
-                    ...prev.completedStepMap,
-                    [stepKey]: !prev.completedStepMap[stepKey],
-                  },
-                }))
-              }
-              onAddToEstimate={handleAddToEstimate}
-              onCreateSiteFromProject={(siteData) => {
-                handleCreateSite(siteData);
-              }}
-            />
-          )}
-          {section === 'guides' && (
-            <GuidesView
-              savedGuides={savedGuides}
-              completedSteps={completedSteps}
-              onSaveGuide={handleSaveGuide}
-              onRemoveSavedGuide={handleRemoveSavedGuide}
-              onToggleStep={handleToggleStep}
-            />
-          )}
-          {section === 'lifehacks' && <LifehacksView />}
-          {section === 'reference' && (
-            <MaterialsReferenceView onOpenCalculator={handleOpenCalculatorFromRef} />
-          )}
-          {section === 'sites' && (
-            <SitesView
-              sites={sites}
-              activeEstimateItems={estimateItems}
-              onCreateSite={handleCreateSite}
-              onUpdateSite={handleUpdateSite}
-              onDeleteSite={handleDeleteSite}
-              onAttachActiveEstimate={handleAttachActiveEstimateToSite}
-              onLoadSiteEstimateToActive={handleLoadSiteEstimateToActive}
-              onPrintSiteEstimate={(site) =>
-                triggerPrint({
-                  items: site.estimates,
-                  siteName: site.name,
-                  address: site.address || site.coordinates,
-                  notes: site.notes,
-                })
-              }
-              onGoToCalculator={() => setSection('calculator')}
-            />
-          )}
+          <ErrorBoundary resetKey={section}>
+            {section === 'calculator' && (
+              <CalculatorView initialTab={calcTab} onAddToEstimate={handleAddToEstimate} />
+            )}
+            {section === 'house' && (
+              <HouseProjectView
+                params={houseState.params}
+                analysis={houseState.analysis}
+                completedStepMap={houseState.completedStepMap}
+                actualStepCosts={houseState.actualStepCosts}
+                onChangeParams={(nextParams) =>
+                  setHouseState((prev) => ({ ...prev, params: nextParams }))
+                }
+                onSetAnalysis={(nextAnalysis) =>
+                  setHouseState((prev) => ({ ...prev, analysis: nextAnalysis }))
+                }
+                onToggleStepDone={(stepKey) =>
+                  setHouseState((prev) => ({
+                    ...prev,
+                    completedStepMap: {
+                      ...prev.completedStepMap,
+                      [stepKey]: !prev.completedStepMap[stepKey],
+                    },
+                  }))
+                }
+                onChangeActualStepCost={(stepKey, amountRub) =>
+                  setHouseState((prev) => ({
+                    ...prev,
+                    actualStepCosts: {
+                      ...prev.actualStepCosts,
+                      [stepKey]: Math.max(0, Math.round(amountRub)),
+                    },
+                  }))
+                }
+                onAddToEstimate={handleAddToEstimate}
+                onCreateSiteFromProject={(siteData) => {
+                  handleCreateSite(siteData);
+                }}
+              />
+            )}
+            {section === 'guides' && (
+              <GuidesView
+                savedGuides={savedGuides}
+                completedSteps={completedSteps}
+                onSaveGuide={handleSaveGuide}
+                onRemoveSavedGuide={handleRemoveSavedGuide}
+                onToggleStep={handleToggleStep}
+              />
+            )}
+            {section === 'lifehacks' && <LifehacksView />}
+            {section === 'reference' && (
+              <MaterialsReferenceView onOpenCalculator={handleOpenCalculatorFromRef} />
+            )}
+            {section === 'sites' && (
+              <SitesView
+                sites={sites}
+                activeEstimateItems={estimateItems}
+                onCreateSite={handleCreateSite}
+                onUpdateSite={handleUpdateSite}
+                onDeleteSite={handleDeleteSite}
+                onAttachActiveEstimate={handleAttachActiveEstimateToSite}
+                onLoadSiteEstimateToActive={handleLoadSiteEstimateToActive}
+                onPrintSiteEstimate={(site) =>
+                  triggerPrint({
+                    items: site.estimates,
+                    siteName: site.name,
+                    address: site.address || site.coordinates,
+                    notes: site.notes,
+                  })
+                }
+                onGoToCalculator={() => setSection('calculator')}
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
+              />
+            )}
+          </ErrorBoundary>
         </main>
 
         {/* Clean Quiet Footer */}

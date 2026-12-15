@@ -5,6 +5,12 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  SlidingWindowRateLimiter,
+  TtlCache,
+  normalizeCacheQuery,
+  validateTextPrompt,
+} from './src/utils/serverGuards';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -131,8 +137,45 @@ async function generateWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Prom
   throw lastErr;
 }
 
+function getClientIp(req: express.Request): string {
+  return (req.ip || req.socket.remoteAddress || 'unknown').trim();
+}
+
+function checkRateLimit(
+  limiter: SlidingWindowRateLimiter,
+  req: express.Request,
+  res: express.Response
+): boolean {
+  const result = limiter.check(getClientIp(req));
+  res.setHeader('X-RateLimit-Remaining', String(result.remaining));
+  if (!result.allowed) {
+    res.setHeader('Retry-After', String(result.retryAfterSec));
+    res.status(429).json({
+      error: `Слишком много запросов. Повторите попытку через ${result.retryAfterSec} сек.`,
+    });
+    return false;
+  }
+  return true;
+}
+
 async function createServer() {
   const app = express();
+  app.set('trust proxy', 1);
+
+  const aiRateLimiter = new SlidingWindowRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 15,
+  });
+  const weatherRateLimiter = new SlidingWindowRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 45,
+  });
+
+  const weatherCache = new TtlCache<unknown>({ ttlMs: 15 * 60_000, maxEntries: 200 });
+  const guideCache = new TtlCache<unknown>({ ttlMs: 30 * 60_000, maxEntries: 150 });
+  const adviceCache = new TtlCache<unknown>({ ttlMs: 30 * 60_000, maxEntries: 150 });
+  const materialCache = new TtlCache<unknown>({ ttlMs: 30 * 60_000, maxEntries: 150 });
+
   const allowedAppOrigins = new Set([
     'https://localhost',
     'http://localhost',
@@ -173,9 +216,11 @@ async function createServer() {
   });
 
   app.get('/api/weather', async (req, res) => {
+    if (!checkRateLimit(weatherRateLimiter, req, res)) return;
+
     const rawLat = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
     const rawLon = typeof req.query.lon === 'string' ? Number(req.query.lon) : NaN;
-    const region = typeof req.query.region === 'string' ? req.query.region.trim() : '';
+    const region = typeof req.query.region === 'string' ? req.query.region.trim().slice(0, 160) : '';
 
     let lat = Number.isFinite(rawLat) ? rawLat : NaN;
     let lon = Number.isFinite(rawLon) ? rawLon : NaN;
@@ -238,6 +283,14 @@ async function createServer() {
         return;
       }
 
+      const weatherCacheKey = `geo:${lat.toFixed(2)},${lon.toFixed(2)}:${normalizeCacheQuery(resolvedName)}`;
+      const cachedWeather = weatherCache.get(weatherCacheKey);
+      if (cachedWeather) {
+        res.setHeader('X-Cache', 'HIT');
+        res.json(cachedWeather);
+        return;
+      }
+
       const forecastUrl =
         `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}` +
         `&current=temperature_2m,precipitation,wind_speed_10m,weather_code` +
@@ -281,7 +334,7 @@ async function createServer() {
         weatherCode: data.daily?.weather_code?.[idx] ?? 0,
       }));
 
-      res.json({
+      const weatherPayload = {
         locationName: resolvedName || `${lat.toFixed(2)}, ${lon.toFixed(2)}`,
         latitude: lat,
         longitude: lon,
@@ -292,16 +345,33 @@ async function createServer() {
           weatherCode: data.current.weather_code ?? 0,
         },
         daily,
-      });
-    } catch {
+      };
+      weatherCache.set(weatherCacheKey, weatherPayload);
+      res.setHeader('X-Cache', 'MISS');
+      res.json(weatherPayload);
+    } catch (err) {
+      console.error('[weather] Error:', err instanceof Error ? err.message : err);
       res.status(502).json({ error: 'Не удалось загрузить прогноз погоды из сети. Проверьте подключение и повторите попытку.' });
     }
   });
 
   app.post('/api/guides/generate', async (req, res) => {
-    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
-    if (query.length < 3 || query.length > 240) {
-      res.status(400).json({ error: 'Введите название объекта или работы (от 3 до 240 символов).' });
+    if (!checkRateLimit(aiRateLimiter, req, res)) return;
+    const check = validateTextPrompt(req.body?.query, {
+      minLen: 3,
+      maxLen: 240,
+      emptyMessage: 'Введите название объекта или работы (от 3 до 240 символов).',
+    });
+    if (!check.ok) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+    const query = check.value;
+    const cacheKey = normalizeCacheQuery(query);
+    const cached = guideCache.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      res.json(cached);
       return;
     }
 
@@ -357,7 +427,7 @@ async function createServer() {
 
       const sources = extractGroundingSources(response);
 
-      res.json({
+      const guidePayload = {
         guide: {
           id: `web-${Date.now()}`,
           title: parsed.title,
@@ -372,17 +442,34 @@ async function createServer() {
           sources,
           isWebGenerated: true,
         },
-      });
+      };
+      guideCache.set(cacheKey, guidePayload);
+      res.setHeader('X-Cache', 'MISS');
+      res.json(guidePayload);
     } catch (err) {
+      console.error('[guides/generate] Error:', err instanceof Error ? err.message : err);
       const formatted = formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
   app.post('/api/advice', async (req, res) => {
-    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
-    if (question.length < 4 || question.length > 400) {
-      res.status(400).json({ error: 'Сформулируйте вопрос (от 4 до 400 символов).' });
+    if (!checkRateLimit(aiRateLimiter, req, res)) return;
+    const check = validateTextPrompt(req.body?.question, {
+      minLen: 4,
+      maxLen: 400,
+      emptyMessage: 'Сформулируйте вопрос (от 4 до 400 символов).',
+    });
+    if (!check.ok) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+    const question = check.value;
+    const adviceCacheKey = normalizeCacheQuery(question);
+    const cachedAdvice = adviceCache.get(adviceCacheKey);
+    if (cachedAdvice) {
+      res.setHeader('X-Cache', 'HIT');
+      res.json(cachedAdvice);
       return;
     }
 
@@ -413,35 +500,55 @@ async function createServer() {
       }>(response.text ?? '');
 
       if (!parsed || !parsed.recommendation) {
-        res.json({
+        const fallbackPayload = {
           advice: {
             recommendation: (response.text ?? '').trim(),
             comparison: '',
             howToDoBetter: '',
           },
           sources: extractGroundingSources(response),
-        });
+        };
+        adviceCache.set(adviceCacheKey, fallbackPayload);
+        res.setHeader('X-Cache', 'MISS');
+        res.json(fallbackPayload);
         return;
       }
 
-      res.json({
+      const advicePayload = {
         advice: {
           recommendation: parsed.recommendation,
           comparison: parsed.comparison ?? '',
           howToDoBetter: parsed.howToDoBetter ?? '',
         },
         sources: extractGroundingSources(response),
-      });
+      };
+      adviceCache.set(adviceCacheKey, advicePayload);
+      res.setHeader('X-Cache', 'MISS');
+      res.json(advicePayload);
     } catch (err) {
+      console.error('[advice] Error:', err instanceof Error ? err.message : err);
       const formatted = formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
   app.post('/api/materials/lookup', async (req, res) => {
-    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
-    if (query.length < 2 || query.length > 160) {
-      res.status(400).json({ error: 'Введите название материала (от 2 до 160 символов).' });
+    if (!checkRateLimit(aiRateLimiter, req, res)) return;
+    const check = validateTextPrompt(req.body?.query, {
+      minLen: 2,
+      maxLen: 160,
+      emptyMessage: 'Введите название материала (от 2 до 160 символов).',
+    });
+    if (!check.ok) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+    const query = check.value;
+    const materialCacheKey = normalizeCacheQuery(query);
+    const cachedMaterial = materialCache.get(materialCacheKey);
+    if (cachedMaterial) {
+      res.setHeader('X-Cache', 'HIT');
+      res.json(cachedMaterial);
       return;
     }
 
@@ -486,7 +593,7 @@ async function createServer() {
         return;
       }
 
-      res.json({
+      const materialPayload = {
         material: {
           id: `web-mat-${Date.now()}`,
           category: 'mixes',
@@ -499,14 +606,19 @@ async function createServer() {
           proTip: parsed.proTip || '',
         },
         sources: extractGroundingSources(response),
-      });
+      };
+      materialCache.set(materialCacheKey, materialPayload);
+      res.setHeader('X-Cache', 'MISS');
+      res.json(materialPayload);
     } catch (err) {
+      console.error('[materials/lookup] Error:', err instanceof Error ? err.message : err);
       const formatted = formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
   app.post('/api/project/analyze', async (req, res) => {
+    if (!checkRateLimit(aiRateLimiter, req, res)) return;
     const description =
       typeof req.body?.description === 'string' ? req.body.description.trim().slice(0, 6000) : '';
     const regionLabel =

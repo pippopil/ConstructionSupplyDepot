@@ -4,6 +4,7 @@ import {
   calculateHouseCostEstimate,
   buildBaselineHouseRoadmap,
   toProjectEstimateLines,
+  buildHouseBudgetProgress,
   type HouseProjectParams,
 } from './houseProjectPricing';
 
@@ -56,4 +57,23 @@ test('toProjectEstimateLines formats approximate cost notes cleanly', () => {
   const lines = toProjectEstimateLines(estimate.estimatedMaterials);
   assert.equal(lines.length, estimate.estimatedMaterials.length);
   assert.ok(lines[0].note?.includes('₽'));
+});
+
+test('buildHouseBudgetProgress computes cumulative Plan vs Fact curves and remaining balance', () => {
+  const estimate = calculateHouseCostEstimate(BASE_PARAMS);
+  const steps = buildBaselineHouseRoadmap(BASE_PARAMS, estimate);
+  const progress = buildHouseBudgetProgress(
+    steps,
+    {
+      'baseline:1': 250000,
+      'baseline:2': 1900000,
+    },
+    'baseline'
+  );
+
+  assert.equal(progress.filledStepsCount, 2);
+  assert.equal(progress.actualTotalRub, 2150000);
+  assert.equal(progress.points.length, steps.length);
+  assert.equal(progress.points[1].cumulativeActualRub, 2150000);
+  assert.equal(progress.remainingRub, progress.plannedTotalRub - 2150000);
 });

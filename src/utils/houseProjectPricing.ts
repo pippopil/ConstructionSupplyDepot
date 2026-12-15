@@ -486,3 +486,70 @@ export function toProjectEstimateLines(
       .join(' · '),
   }));
 }
+
+export interface HouseBudgetStepPoint {
+  stepNumber: number;
+  stepLabel: string;
+  phase: string;
+  plannedRub: number;
+  actualRub: number;
+  cumulativePlannedRub: number;
+  cumulativeActualRub: number;
+}
+
+export interface HouseBudgetProgress {
+  plannedTotalRub: number;
+  actualTotalRub: number;
+  remainingRub: number;
+  varianceRub: number;
+  filledStepsCount: number;
+  points: HouseBudgetStepPoint[];
+}
+
+export function buildHouseBudgetProgress(
+  steps: HouseRoadmapStep[],
+  actualStepCosts: Record<string, number>,
+  stepScopeKey: string
+): HouseBudgetProgress {
+  let cumulativePlanned = 0;
+  let cumulativeActual = 0;
+  let filledStepsCount = 0;
+
+  const points: HouseBudgetStepPoint[] = steps.map((step) => {
+    const key = `${stepScopeKey}:${step.stepNumber}`;
+    const rawActual = actualStepCosts[key];
+    const actualRub =
+      typeof rawActual === 'number' && Number.isFinite(rawActual) && rawActual > 0
+        ? Math.round(rawActual)
+        : 0;
+    if (actualRub > 0) {
+      filledStepsCount += 1;
+    }
+    const plannedRub = Math.max(0, Math.round(step.approxCostRub));
+    cumulativePlanned += plannedRub;
+    cumulativeActual += actualRub;
+
+    return {
+      stepNumber: step.stepNumber,
+      stepLabel: `Шаг ${step.stepNumber}`,
+      phase: step.phase,
+      plannedRub,
+      actualRub,
+      cumulativePlannedRub: cumulativePlanned,
+      cumulativeActualRub: cumulativeActual,
+    };
+  });
+
+  const plannedTotalRub = cumulativePlanned;
+  const actualTotalRub = cumulativeActual;
+
+  return {
+    plannedTotalRub,
+    actualTotalRub,
+    remainingRub: plannedTotalRub - actualTotalRub,
+    varianceRub: actualTotalRub - plannedTotalRub,
+    filledStepsCount,
+    points,
+  };
+}
+

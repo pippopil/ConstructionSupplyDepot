@@ -5,6 +5,8 @@ import {
   extractRegionCandidates,
   evaluateConstructionWeather,
   mapWeatherCodeRu,
+  buildWeatherProcurementTips,
+  type WeatherForecastResponse,
 } from './weatherRules';
 
 test('parseCoordinates parses valid comma or space separated coordinates and rejects invalid values', () => {
@@ -59,4 +61,40 @@ test('mapWeatherCodeRu translates standard WMO weather codes to Russian', () => 
   assert.equal(mapWeatherCodeRu(0), 'Ясно');
   assert.equal(mapWeatherCodeRu(63), 'Дождь');
   assert.equal(mapWeatherCodeRu(71), 'Снег');
+});
+
+test('buildWeatherProcurementTips derives actionable alerts from forecast and site materials', () => {
+  const stormyForecast: WeatherForecastResponse = {
+    locationName: 'Москва',
+    latitude: 55.75,
+    longitude: 37.61,
+    current: { temperatureC: -2, windMs: 12, precipMm: 5, weatherCode: 71 },
+    daily: [
+      { date: '2026-12-15', tempMinC: -5, tempMaxC: 0, precipMm: 6, windMaxMs: 13, weatherCode: 71 },
+    ],
+  };
+
+  const tips = buildWeatherProcurementTips(stormyForecast, [
+    'Бетон товарный М300',
+    'Клей для газобетона',
+    'Металлочерепица Монтеррей',
+  ]);
+
+  assert.ok(tips.some((t) => t.id === 'frost-additives'));
+  assert.ok(tips.some((t) => t.id === 'rain-protection'));
+  assert.ok(tips.some((t) => t.id === 'wind-crane-roof'));
+
+  const calmForecast: WeatherForecastResponse = {
+    locationName: 'Казань',
+    latitude: 55.79,
+    longitude: 49.12,
+    current: { temperatureC: 16, windMs: 3, precipMm: 0, weatherCode: 0 },
+    daily: [
+      { date: '2026-06-15', tempMinC: 11, tempMaxC: 21, precipMm: 0, windMaxMs: 4, weatherCode: 0 },
+    ],
+  };
+
+  const calmTips = buildWeatherProcurementTips(calmForecast, ['Бетон товарный М300']);
+  assert.equal(calmTips.length, 1);
+  assert.equal(calmTips[0].id, 'good-window');
 });

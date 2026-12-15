@@ -14,7 +14,17 @@ import {
   Loader2,
   Home,
   RotateCcw,
+  TrendingUp,
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip as RechartsTooltip,
+} from 'recharts';
 import {
   WALL_MATERIAL_LABELS,
   FOUNDATION_LABELS,
@@ -24,6 +34,7 @@ import {
   EXECUTION_MODE_LABELS,
   calculateHouseCostEstimate,
   buildBaselineHouseRoadmap,
+  buildHouseBudgetProgress,
   formatRub,
   toProjectEstimateLines,
   type AnalyzedHouseProject,
@@ -49,9 +60,11 @@ interface HouseProjectViewProps {
   params: HouseProjectParams;
   analysis: AnalyzedHouseProject | null;
   completedStepMap: Record<string, boolean>;
+  actualStepCosts: Record<string, number>;
   onChangeParams: (next: HouseProjectParams) => void;
   onSetAnalysis: (analysis: AnalyzedHouseProject | null) => void;
   onToggleStepDone: (stepKey: string) => void;
+  onChangeActualStepCost: (stepKey: string, amountRub: number) => void;
   onAddToEstimate: (block: Omit<SavedEstimateBlock, 'id' | 'createdAt'>) => void;
   onCreateSiteFromProject: (site: Omit<ConstructionSite, 'id' | 'updatedAt'>) => void;
 }
@@ -134,9 +147,11 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
   params,
   analysis,
   completedStepMap,
+  actualStepCosts,
   onChangeParams,
   onSetAnalysis,
   onToggleStepDone,
+  onChangeActualStepCost,
   onAddToEstimate,
   onCreateSiteFromProject,
 }) => {
@@ -180,6 +195,11 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
   ).length;
   const progressPercent =
     activeSteps.length > 0 ? Math.round((completedCount / activeSteps.length) * 100) : 0;
+
+  const budgetProgress = useMemo(
+    () => buildHouseBudgetProgress(activeSteps, actualStepCosts, stepScopeKey),
+    [activeSteps, actualStepCosts, stepScopeKey]
+  );
 
   const [offlineFallbackReady, setOfflineFallbackReady] = useState(false);
 
@@ -957,6 +977,122 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
             </div>
           </div>
 
+          {/* Cumulative Budget Plan vs Fact Chart */}
+          <div
+            data-testid="house-budget-chart"
+            className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[#C2410C] shrink-0" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Финансовый контроль (План / Факт)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Вносите фактические траты на шагах ниже, чтобы видеть накопительный расход
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#0F172A] inline-block" />
+                  План
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#C2410C] inline-block" />
+                  Факт
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="rounded-md bg-slate-50 border border-slate-200 px-3 py-2">
+                <div className="text-[11px] text-slate-500">План по шагам</div>
+                <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+                  {formatRub(budgetProgress.plannedTotalRub)}
+                </div>
+              </div>
+              <div className="rounded-md bg-slate-50 border border-slate-200 px-3 py-2">
+                <div className="text-[11px] text-slate-500">Внесено по факту</div>
+                <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#C2410C] mt-0.5">
+                  {formatRub(budgetProgress.actualTotalRub)}
+                </div>
+              </div>
+              <div className="rounded-md bg-slate-50 border border-slate-200 px-3 py-2">
+                <div className="text-[11px] text-slate-500">
+                  {budgetProgress.remainingRub >= 0 ? 'Остаток сметы' : 'Перерасход'}
+                </div>
+                <div
+                  className={`text-xs sm:text-sm font-bold font-mono tabular-nums mt-0.5 ${
+                    budgetProgress.remainingRub >= 0 ? 'text-emerald-700' : 'text-red-700'
+                  }`}
+                >
+                  {formatRub(Math.abs(budgetProgress.remainingRub))}
+                </div>
+              </div>
+            </div>
+
+            {budgetProgress.points.length > 0 && (
+              <div className="w-full h-[190px] min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart
+                    data={budgetProgress.points}
+                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                    <XAxis
+                      dataKey="stepLabel"
+                      tick={{ fontSize: 11, fill: '#475569' }}
+                      tickLine={false}
+                      axisLine={{ stroke: '#CBD5E1' }}
+                    />
+                    <YAxis
+                      tick={{ fontSize: 10, fill: '#64748B' }}
+                      tickLine={false}
+                      axisLine={false}
+                      width={54}
+                      tickFormatter={(v: number) =>
+                        v >= 1_000_000
+                          ? `${(v / 1_000_000).toFixed(1)}M`
+                          : v >= 1000
+                            ? `${Math.round(v / 1000)}k`
+                            : String(v)
+                      }
+                    />
+                    <RechartsTooltip
+                      formatter={(val: unknown, name: unknown) => [
+                        formatRub(Number(val) || 0),
+                        name === 'cumulativePlannedRub' ? 'План (накоп.)' : 'Факт (накоп.)',
+                      ]}
+                      contentStyle={{
+                        borderRadius: '8px',
+                        borderColor: '#E2E8F0',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="cumulativePlannedRub"
+                      stroke="#0F172A"
+                      strokeWidth={2}
+                      fill="#0F172A"
+                      fillOpacity={0.08}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="cumulativeActualRub"
+                      stroke="#C2410C"
+                      strokeWidth={2}
+                      fill="#C2410C"
+                      fillOpacity={0.18}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
           {/* Step-by-Step Construction Roadmap */}
           <div
             data-testid="house-roadmap"
@@ -980,12 +1116,13 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
               {activeSteps.map((step) => {
                 const key = `${stepScopeKey}:${step.stepNumber}`;
                 const isDone = Boolean(completedStepMap[key]);
+                const actualCost = actualStepCosts[key] ?? 0;
                 return (
                   <div
                     key={key}
                     className={`p-4 space-y-2.5 transition-colors ${isDone ? 'bg-slate-50/70' : ''}`}
                   >
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
                       <button
                         type="button"
                         onClick={() => onToggleStepDone(key)}
@@ -1010,11 +1147,29 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
                         </div>
                       </button>
 
-                      {step.approxCostRub > 0 && (
-                        <span className="font-mono tabular-nums text-xs font-semibold text-[#C2410C] whitespace-nowrap shrink-0">
-                          ~{formatRub(step.approxCostRub)}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2 pl-6.5 sm:pl-0 shrink-0">
+                        {step.approxCostRub > 0 && (
+                          <span className="font-mono tabular-nums text-xs font-semibold text-[#C2410C] whitespace-nowrap">
+                            ~{formatRub(step.approxCostRub)}
+                          </span>
+                        )}
+                        <label htmlFor={`actual-cost-${step.stepNumber}`} className="sr-only">
+                          Фактический расход на шаге {step.stepNumber}, ₽
+                        </label>
+                        <input
+                          id={`actual-cost-${step.stepNumber}`}
+                          type="number"
+                          min={0}
+                          step={10000}
+                          value={actualCost > 0 ? actualCost : ''}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            onChangeActualStepCost(key, Number.isFinite(val) ? val : 0);
+                          }}
+                          placeholder="Факт ₽"
+                          className="w-28 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30"
+                        />
+                      </div>
                     </div>
 
                     {step.description && (

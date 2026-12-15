@@ -178,3 +178,81 @@ export function evaluateConstructionWeather(params: {
       'Подходит для кладки стен, кровельного монтажа, герметизации и наружной отделки.',
   };
 }
+
+export interface WeatherProcurementTip {
+  id: string;
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  description: string;
+}
+
+export function buildWeatherProcurementTips(
+  forecast: WeatherForecastResponse | null,
+  materialNames: string[]
+): WeatherProcurementTip[] {
+  if (!forecast || forecast.daily.length === 0) return [];
+  const days = forecast.daily.slice(0, 4);
+  const minTemp = Math.min(forecast.current.temperatureC, ...days.map((d) => d.tempMinC));
+  const maxTemp = Math.max(forecast.current.temperatureC, ...days.map((d) => d.tempMaxC));
+  const maxPrecip = Math.max(forecast.current.precipMm, ...days.map((d) => d.precipMm));
+  const maxWind = Math.max(forecast.current.windMs, ...days.map((d) => d.windMaxMs));
+
+  const joined = materialNames.join(' ').toLowerCase();
+  const hasConcreteOrMortar =
+    /(бетон|цемент|смесь|цпс|пескобетон|клей|раствор|штукатурк|стяжк|блок|кирпич)/.test(joined);
+  const hasRoofOrLongSheet =
+    /(металлочерепиц|профнастил|кровл|лист|гкл|доск|брус|стропил|утеплител)/.test(joined);
+  const hasWaterSensitiveDry =
+    /(цемент|гипс|гкл|смесь|пескобетон|цпс|шпаклёвк|минват|утеплител|краск|клей|газоблок|газобетон|штукатурк|фанер|осб)/.test(
+      joined
+    );
+
+  const tips: WeatherProcurementTip[] = [];
+
+  if (minTemp < 0 && hasConcreteOrMortar) {
+    tips.push({
+      id: 'frost-additives',
+      severity: 'critical',
+      title: 'Добавьте в закупку ПМД или тепляк',
+      description: `Ожидается до ${minTemp}°C: для бетона и раствора из сметы потребуются противоморозные добавки, кабель прогрева или утепляющие маты.`,
+    });
+  } else if (maxTemp > 28 && hasConcreteOrMortar) {
+    tips.push({
+      id: 'heat-curing',
+      severity: 'warning',
+      title: 'Уход за бетоном и смесями в жару',
+      description: `Днём до +${maxTemp}°C: заложите техническую плёнку и мешковину для укрытия свежего бетона/стяжки от быстрой потери влаги.`,
+    });
+  }
+
+  if (maxPrecip >= 3 && hasWaterSensitiveDry) {
+    tips.push({
+      id: 'rain-protection',
+      severity: 'warning',
+      title: 'Нужна укрывная плёнка и поддоны на склад',
+      description: `Прогноз осадков до ${maxPrecip} мм: сухие смеси, ГКЛ и утеплитель из сметы принимайте с водонепроницаемым тентом и храните на поддонах под навесом.`,
+    });
+  }
+
+  if (maxWind >= 11 && hasRoofOrLongSheet) {
+    tips.push({
+      id: 'wind-crane-roof',
+      severity: 'warning',
+      title: 'Окно разгрузки и монтажа с учётом ветра',
+      description: `Порывы до ${maxWind} м/с: планируйте подъём кровельных листов, доски и длинномеров в утренние часы и фиксируйте пачки стропами.`,
+    });
+  }
+
+  if (tips.length === 0 && minTemp >= 5 && maxPrecip < 3 && maxWind < 11) {
+    tips.push({
+      id: 'good-window',
+      severity: 'info',
+      title: 'Благоприятное окно на 4 дня',
+      description:
+        'Температура и осадки позволяют планировать доставку и наружные работы без дополнительных зимних/тентовых надбавок.',
+    });
+  }
+
+  return tips;
+}
+

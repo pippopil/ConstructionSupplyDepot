@@ -3,6 +3,7 @@ export interface EstimateLineItem {
   quantity: number;
   unit: string;
   note?: string;
+  usedQuantity?: number;
 }
 
 export interface MasonryUnitSpec {

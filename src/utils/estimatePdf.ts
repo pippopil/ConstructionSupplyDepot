@@ -201,14 +201,61 @@ export async function exportHtmlToA4Pdf(html: string, filename: string): Promise
     const captureHeight = Math.max(targetBody.scrollHeight, 400);
     iframe.style.height = `${captureHeight + 40}px`;
 
+    const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const renderScale = isCompactViewport ? 1.5 : 2;
+
     const canvas = await html2canvas(targetBody, {
-      scale: 2,
+      scale: renderScale,
       backgroundColor: '#ffffff',
       useCORS: true,
       logging: false,
       windowWidth: 794,
       windowHeight: captureHeight,
     });
+
+    const sourceCtx = canvas.getContext('2d', { willReadFrequently: true });
+
+    const findCleanBreakY = (startY: number, maxSliceHeightPx: number): number => {
+      const naturalEnd = startY + maxSliceHeightPx;
+      if (naturalEnd >= canvas.height || !sourceCtx) {
+        return Math.min(maxSliceHeightPx, canvas.height - startY);
+      }
+
+      const searchBandPx = Math.min(180, Math.floor(maxSliceHeightPx * 0.18));
+      const minY = startY + maxSliceHeightPx - searchBandPx;
+      const sampleStepX = Math.max(4, Math.floor(canvas.width / 80));
+
+      try {
+        const bandHeight = naturalEnd - minY;
+        if (bandHeight <= 0) return maxSliceHeightPx;
+        const imgData = sourceCtx.getImageData(0, minY, canvas.width, bandHeight).data;
+
+        for (let rowOffset = bandHeight - 1; rowOffset >= 0; rowOffset -= 2) {
+          let nonWhite = 0;
+          let sampled = 0;
+          const rowStart = rowOffset * canvas.width * 4;
+          for (let x = 20; x < canvas.width - 20; x += sampleStepX) {
+            const idx = rowStart + x * 4;
+            const r = imgData[idx];
+            const g = imgData[idx + 1];
+            const b = imgData[idx + 2];
+            sampled += 1;
+            if (r < 245 || g < 245 || b < 245) {
+              nonWhite += 1;
+            }
+          }
+          if (sampled > 0 && nonWhite / sampled <= 0.015) {
+            const candidateHeight = minY + rowOffset - startY;
+            if (candidateHeight >= Math.floor(maxSliceHeightPx * 0.6)) {
+              return candidateHeight;
+            }
+          }
+        }
+      } catch {
+        // Fallback to exact page height if canvas pixel read is unavailable
+      }
+      return maxSliceHeightPx;
+    };
 
     const pdf = new jsPDF({
       orientation: 'portrait',
@@ -230,7 +277,7 @@ export async function exportHtmlToA4Pdf(html: string, filename: string): Promise
     let pageIndex = 0;
 
     while (offsetY < canvas.height) {
-      const sliceHeightPx = Math.min(pageSliceHeightPx, canvas.height - offsetY);
+      const sliceHeightPx = findCleanBreakY(offsetY, pageSliceHeightPx);
       const pageCanvas = document.createElement('canvas');
       pageCanvas.width = canvas.width;
       pageCanvas.height = sliceHeightPx;
@@ -259,11 +306,15 @@ export async function exportHtmlToA4Pdf(html: string, filename: string): Promise
       }
 
       const sliceHeightMm = sliceHeightPx / pxPerMm;
-      const imgData = pageCanvas.toDataURL('image/jpeg', 0.95);
+      const imgData = pageCanvas.toDataURL('image/jpeg', 0.94);
       pdf.addImage(imgData, 'JPEG', marginMm, marginMm, contentWidthMm, sliceHeightMm);
 
       offsetY += sliceHeightPx;
       pageIndex += 1;
+
+      if (offsetY < canvas.height) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
     }
 
     pdf.save(filename);
