@@ -317,7 +317,7 @@ test('calculateFoundationConcrete computes monolithic slab + stiffening ribs and
   assert.equal(clampedHigh.volumeWithReserveM3, 22);
 });
 
-import { calculateRoofing } from './calculators';
+import { calculateRoofing, recommendRafterConfig } from './calculators';
 
 test('calculateRoofing scales slope area by 1/cos(pitchDeg) and applies overlap percentage', () => {
   // 10x8m + 0.5m overhangs each side => 11x9m = 99 m2 horizontal; at 30 deg slopeFactor = 1/cos(30) ≈ 1.15
@@ -388,6 +388,93 @@ test('calculateRoofing handles direct slope area mode and corrugated profile ove
   assert.equal(lowOverlap.ridgeElements2m, 0);
   assert.ok(highOverlap.sheetsCount > lowOverlap.sheetsCount);
   assert.ok(highOverlap.purchaseTotalAreaM2 > lowOverlap.purchaseTotalAreaM2);
+});
+
+test('calculateRoofing models СП 20.13330 wind zones, terrain roughness, and pitch aerodynamic effects', () => {
+  const calmLow = calculateRoofing({
+    profileId: 'metal_tile_monterrey',
+    areaInputMode: 'by_footprint',
+    roofGeometry: 'gable',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    overhangCm: 50,
+    directSlopesAreaM2: 110,
+    pitchDeg: 15,
+    overlapPercent: 12,
+    sheetLengthM: 3.5,
+    windZone: 'I',
+    terrainType: 'C',
+    snowZone: 'I',
+  });
+
+  const coastalSteep = calculateRoofing({
+    profileId: 'metal_tile_monterrey',
+    areaInputMode: 'by_footprint',
+    roofGeometry: 'gable',
+    houseLengthM: 10,
+    houseWidthM: 8,
+    overhangCm: 50,
+    directSlopesAreaM2: 110,
+    pitchDeg: 45,
+    overlapPercent: 12,
+    sheetLengthM: 3.5,
+    windZone: 'VI',
+    terrainType: 'A',
+    snowZone: 'I',
+  });
+
+  // Terrain A & Wind Zone VI drastically raise uplift/pressure & screwsPerM2 + batten thickness
+  assert.ok(coastalSteep.kTerrain > calmLow.kTerrain);
+  assert.ok(coastalSteep.windPressureDesignKpa > calmLow.windPressureDesignKpa);
+  assert.ok(coastalSteep.windUpliftDesignKpa > calmLow.windUpliftDesignKpa * 3);
+  assert.ok(coastalSteep.cWindPressure > calmLow.cWindPressure);
+  assert.ok(coastalSteep.cWindUplift < calmLow.cWindUplift);
+  assert.equal(calmLow.screwsPerM2, 8);
+  assert.equal(coastalSteep.screwsPerM2, 11);
+  assert.equal(calmLow.battenThicknessMm, 25);
+  assert.equal(coastalSteep.battenThicknessMm, 32);
+  assert.ok(coastalSteep.snowSlopeFactorMu < calmLow.snowSlopeFactorMu);
+});
+
+test('calculateRoofing detects rafter overload and recommendRafterConfig selects a safe framing option', () => {
+  const baseOverloadedInput = {
+    profileId: 'metal_tile_monterrey',
+    areaInputMode: 'by_footprint' as const,
+    roofGeometry: 'gable' as const,
+    houseLengthM: 12,
+    houseWidthM: 11,
+    overhangCm: 50,
+    directSlopesAreaM2: 160,
+    pitchDeg: 25,
+    overlapPercent: 12,
+    sheetLengthM: 3.5,
+    windZone: 'V' as const,
+    terrainType: 'A' as const,
+    snowZone: 'IV' as const,
+    buildingHeightM: 7,
+    rafterSectionId: '40x150' as const,
+    rafterSpacingMm: 800,
+    hasCollarTieOrPurlin: false,
+  };
+
+  const overloaded = calculateRoofing(baseOverloadedInput);
+  assert.equal(overloaded.isRafterSafe, false);
+  assert.ok(overloaded.maxUtilizationPct > 100);
+  assert.ok(overloaded.rafterVolumeM3 > 0);
+  assert.ok(overloaded.mauerlatVolumeM3 > 0);
+  assert.ok(overloaded.windAnchorKits > 0);
+
+  const recommended = recommendRafterConfig(baseOverloadedInput);
+  const fixed = calculateRoofing({
+    ...baseOverloadedInput,
+    rafterSectionId: recommended.rafterSectionId,
+    rafterSpacingMm: recommended.rafterSpacingMm,
+    hasCollarTieOrPurlin: recommended.hasCollarTieOrPurlin,
+  });
+
+  assert.equal(fixed.isRafterSafe, true);
+  assert.ok(fixed.maxUtilizationPct <= 100);
+  assert.ok(fixed.totalFramingTimberM3 >= fixed.rafterVolumeM3 + fixed.mauerlatVolumeM3);
 });
 
 import { calculateFloorScreed } from './calculators';

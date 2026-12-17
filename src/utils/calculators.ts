@@ -1165,9 +1165,77 @@ export function calculateFoundationConcrete(
   };
 }
 
-export type RoofingMaterialKind = 'metal_tile' | 'corrugated';
+export type RoofingMaterialKind = 'metal_tile' | 'corrugated' | 'standing_seam';
 export type RoofingAreaInputMode = 'by_footprint' | 'by_slope_area';
 export type RoofGeometryType = 'gable' | 'single_slope';
+
+export type WindRegionId = 'Ia' | 'I' | 'II' | 'III' | 'IV' | 'V' | 'VI' | 'VII';
+export type WindTerrainType = 'A' | 'B' | 'C';
+export type SnowRegionId = 'none' | 'I' | 'II' | 'III' | 'IV' | 'V';
+export type RafterSectionId = '40x150' | '50x150' | '50x200' | '50x250' | '100x200';
+
+export interface WindRegionSpec {
+  id: WindRegionId;
+  label: string;
+  w0Kpa: number;
+  citiesHint: string;
+}
+
+export const WIND_REGIONS: WindRegionSpec[] = [
+  { id: 'Ia', label: 'Iа · 0.17 кПа (долины / штиль)', w0Kpa: 0.17, citiesHint: 'Закрытые долины, Красноярск (защищ.)' },
+  { id: 'I', label: 'I · 0.23 кПа (ЦФО, Москва, СПб)', w0Kpa: 0.23, citiesHint: 'Москва, СПб, Тула, Тверь' },
+  { id: 'II', label: 'II · 0.30 кПа (Поволжье, Сибирь)', w0Kpa: 0.30, citiesHint: 'Казань, Нижний Новгород, Новосибирск' },
+  { id: 'III', label: 'III · 0.38 кПа (Юг, Урал, Дон)', w0Kpa: 0.38, citiesHint: 'Ростов-на-Дону, Краснодар, Екатеринбург' },
+  { id: 'IV', label: 'IV · 0.48 кПа (Степи, Балтика)', w0Kpa: 0.48, citiesHint: 'Калининград, Ставрополь, Астрахань' },
+  { id: 'V', label: 'V · 0.60 кПа (Морское побережье)', w0Kpa: 0.60, citiesHint: 'Новороссийск, Сочи (берег), Мурманск' },
+  { id: 'VI', label: 'VI · 0.73 кПа (Открытые мысы / горы)', w0Kpa: 0.73, citiesHint: 'Камчатка, Норильск, горные плато' },
+  { id: 'VII', label: 'VII · 0.85 кПа (Штормовая зона)', w0Kpa: 0.85, citiesHint: 'Курилы, Чукотка, открытые перевалы' },
+];
+
+export interface WindTerrainSpec {
+  id: WindTerrainType;
+  label: string;
+  shortLabel: string;
+  k5: number;
+  k10: number;
+  k20: number;
+}
+
+export const WIND_TERRAINS: WindTerrainSpec[] = [
+  { id: 'A', label: 'A · Открытая местность (поле, берег)', shortLabel: 'Открытая (A)', k5: 0.75, k10: 1.0, k20: 1.25 },
+  { id: 'B', label: 'B · Пригород, ИЖС, низкая застройка', shortLabel: 'Пригород (B)', k5: 0.50, k10: 0.65, k20: 0.85 },
+  { id: 'C', label: 'C · Плотная застройка / лесной массив', shortLabel: 'Застройка (C)', k5: 0.40, k10: 0.40, k20: 0.55 },
+];
+
+export interface SnowRegionSpec {
+  id: SnowRegionId;
+  label: string;
+  sgDesignKpa: number;
+}
+
+export const SNOW_REGIONS: SnowRegionSpec[] = [
+  { id: 'none', label: 'Без снега (0 кПа · юг / только ветер)', sgDesignKpa: 0 },
+  { id: 'I', label: 'I · 0.56 кПа (Крым, Кубань)', sgDesignKpa: 0.56 },
+  { id: 'II', label: 'II · 0.84 кПа (Ростов, Волгоград)', sgDesignKpa: 0.84 },
+  { id: 'III', label: 'III · 1.50 кПа (Москва, ЦФО, СПб)', sgDesignKpa: 1.50 },
+  { id: 'IV', label: 'IV · 2.00 кПа (Поволжье, Урал)', sgDesignKpa: 2.00 },
+  { id: 'V', label: 'V · 2.50 кПа (Сибирь, Пермь, Киров)', sgDesignKpa: 2.50 },
+];
+
+export interface RafterSectionSpec {
+  id: RafterSectionId;
+  label: string;
+  widthMm: number;
+  heightMm: number;
+}
+
+export const RAFTER_SECTIONS: RafterSectionSpec[] = [
+  { id: '40x150', label: '40 × 150 мм (лёгкие навесы / малые пролёты)', widthMm: 40, heightMm: 150 },
+  { id: '50x150', label: '50 × 150 мм (стандарт пролёта до 4 м)', widthMm: 50, heightMm: 150 },
+  { id: '50x200', label: '50 × 200 мм (основное сечение ИЖС)', widthMm: 50, heightMm: 200 },
+  { id: '50x250', label: '50 × 250 мм (длинные пролёты / ветреные зоны)', widthMm: 50, heightMm: 250 },
+  { id: '100x200', label: '100 × 200 мм (усиленный брус / сдвоенная доска)', widthMm: 100, heightMm: 200 },
+];
 
 export interface RoofingProfileSpec {
   id: string;
@@ -1219,6 +1287,14 @@ export const ROOFING_PROFILES: RoofingProfileSpec[] = [
     workingWidthMm: 1000,
     defaultOverlapPercent: 10,
   },
+  {
+    id: 'standing_seam_click',
+    kind: 'standing_seam',
+    label: 'Кликфальц PRO / фальцевая кровля (540 / 510 мм)',
+    totalWidthMm: 540,
+    workingWidthMm: 510,
+    defaultOverlapPercent: 6,
+  },
 ];
 
 export interface RoofingInput {
@@ -1232,6 +1308,14 @@ export interface RoofingInput {
   pitchDeg: number;
   overlapPercent: number;
   sheetLengthM: number;
+  // Engineering wind, snow & rafter framing parameters (optional for backwards compat)
+  windZone?: WindRegionId;
+  terrainType?: WindTerrainType;
+  snowZone?: SnowRegionId;
+  buildingHeightM?: number;
+  rafterSectionId?: RafterSectionId;
+  rafterSpacingMm?: number;
+  hasCollarTieOrPurlin?: boolean;
 }
 
 export interface RoofingResult {
@@ -1249,11 +1333,82 @@ export interface RoofingResult {
   purchaseTotalAreaM2: number;
   membraneM2: number;
   membraneRolls75m2: number;
+  screwsPerM2: number;
   screwsCount: number;
   ridgeElements2m: number;
   flashingElements2m: number;
+  battenThicknessMm: number;
   battenTimberM3: number;
+  // Wind, snow & rafter engineering outputs
+  windRegion: WindRegionSpec;
+  terrain: WindTerrainSpec;
+  snowRegion: SnowRegionSpec;
+  rafterSection: RafterSectionSpec;
+  rafterSpacingMm: number;
+  hasCollarTieOrPurlin: boolean;
+  kTerrain: number;
+  cWindPressure: number;
+  cWindUplift: number;
+  windPressureDesignKpa: number;
+  windUpliftDesignKpa: number;
+  windPeakKgM2: number;
+  snowSlopeFactorMu: number;
+  snowDesignSlopeKpa: number;
+  totalNormalDesignKpa: number;
+  effectiveSpanM: number;
+  bendingStressMpa: number;
+  allowableStressMpa: number;
+  stressUtilizationPct: number;
+  deflectionMm: number;
+  deflectionAllowMm: number;
+  deflectionUtilizationPct: number;
+  maxUtilizationPct: number;
+  isRafterSafe: boolean;
+  raftersCount: number;
+  rafterBoards6mCount: number;
+  rafterVolumeM3: number;
+  mauerlatVolumeM3: number;
+  collarAndRidgeVolumeM3: number;
+  totalFramingTimberM3: number;
+  windAnchorKits: number;
+  mauerlatAnchorsCount: number;
+  antisepticLiters: number;
   summaryLines: EstimateLineItem[];
+}
+
+function interpolateTerrainFactor(terrain: WindTerrainSpec, zMeters: number): number {
+  const z = Math.min(25, Math.max(3, zMeters));
+  if (z <= 5) {
+    return terrain.k5;
+  }
+  if (z <= 10) {
+    return round2(terrain.k5 + ((z - 5) / 5) * (terrain.k10 - terrain.k5));
+  }
+  return round2(terrain.k10 + ((Math.min(20, z) - 10) / 10) * (terrain.k20 - terrain.k10));
+}
+
+function getWindAeroCoeffs(pitchDeg: number): { cPressure: number; cUplift: number } {
+  // Aerodynamic pressure coefficients aligned with СП 20.13330 gable/monoslope roof zones
+  let cPressure = 0;
+  if (pitchDeg > 15 && pitchDeg <= 30) {
+    cPressure = ((pitchDeg - 15) / 15) * 0.35;
+  } else if (pitchDeg > 30 && pitchDeg <= 60) {
+    cPressure = 0.35 + ((pitchDeg - 30) / 30) * 0.45;
+  } else if (pitchDeg > 60) {
+    cPressure = 0.8;
+  }
+
+  let cUplift = 0.95;
+  if (pitchDeg > 15 && pitchDeg <= 35) {
+    cUplift = 0.95 - ((pitchDeg - 15) / 20) * 0.3;
+  } else if (pitchDeg > 35) {
+    cUplift = Math.max(0.5, 0.65 - ((pitchDeg - 35) / 30) * 0.15);
+  }
+
+  return {
+    cPressure: round2(cPressure),
+    cUplift: round2(cUplift),
+  };
 }
 
 export function calculateRoofing(input: RoofingInput): RoofingResult {
@@ -1261,15 +1416,25 @@ export function calculateRoofing(input: RoofingInput): RoofingResult {
     ROOFING_PROFILES.find((p) => p.id === input.profileId) ?? ROOFING_PROFILES[0];
   const pitchDeg = Math.min(65, Math.max(5, input.pitchDeg));
   const pitchRad = (pitchDeg * Math.PI) / 180;
-  const slopeFactor = round2(1 / Math.cos(pitchRad));
+  const cosPitch = Math.cos(pitchRad);
+  const slopeFactor = round2(1 / cosPitch);
   const overlapPercentApplied = round2(Math.min(35, Math.max(0, input.overlapPercent)));
   const sheetLengthM = Math.min(8, Math.max(1.2, input.sheetLengthM));
+
+  const windRegion = WIND_REGIONS.find((w) => w.id === input.windZone) ?? WIND_REGIONS[2]; // default II (0.30 кПа)
+  const terrain = WIND_TERRAINS.find((t) => t.id === input.terrainType) ?? WIND_TERRAINS[1]; // default B
+  const snowRegion = SNOW_REGIONS.find((s) => s.id === input.snowZone) ?? SNOW_REGIONS[3]; // default III (1.50 кПа)
+  const rafterSection = RAFTER_SECTIONS.find((r) => r.id === input.rafterSectionId) ?? RAFTER_SECTIONS[2]; // default 50x200
+  const rafterSpacingMm = Math.min(1200, Math.max(300, Math.round(input.rafterSpacingMm ?? 600)));
+  const hasCollarTieOrPurlin = Boolean(input.hasCollarTieOrPurlin);
+  const buildingHeightM = Math.min(20, Math.max(2.5, input.buildingHeightM ?? 6));
 
   let horizontalAreaM2 = 0;
   let slopesAreaM2 = 0;
   let rafterLengthM = 0;
   let ridgeHeightM = 0;
   let ridgeLengthM = 0;
+  let clearSlopeSpanM = 0;
 
   if (input.areaInputMode === 'by_footprint') {
     const lengthM = Math.max(2, input.houseLengthM);
@@ -1282,17 +1447,19 @@ export function calculateRoofing(input: RoofingInput): RoofingResult {
     slopesAreaM2 = round2(horizontalAreaM2 * slopeFactor);
     ridgeLengthM = round2(totalLengthM);
 
-    const runM = input.roofGeometry === 'gable' ? totalWidthM / 2 : totalWidthM;
-    rafterLengthM = round2(runM * slopeFactor);
-    ridgeHeightM = round2(runM * Math.tan(pitchRad));
+    const runTotalM = input.roofGeometry === 'gable' ? totalWidthM / 2 : totalWidthM;
+    const runWallM = input.roofGeometry === 'gable' ? widthM / 2 : widthM;
+    rafterLengthM = round2(runTotalM * slopeFactor);
+    clearSlopeSpanM = round2(Math.max(1.2, runWallM * slopeFactor));
+    ridgeHeightM = round2(runTotalM * Math.tan(pitchRad));
   } else {
     slopesAreaM2 = round2(Math.max(2, input.directSlopesAreaM2));
     horizontalAreaM2 = round2(slopesAreaM2 / slopeFactor);
-    // Estimate equivalent ridge length for accessories from area & geometry
     const approxSide = Math.sqrt(horizontalAreaM2);
     ridgeLengthM = round2(approxSide * 1.1);
     const runM = input.roofGeometry === 'gable' ? approxSide / 2 : approxSide;
     rafterLengthM = round2(runM * slopeFactor);
+    clearSlopeSpanM = round2(Math.max(1.2, rafterLengthM * 0.88));
     ridgeHeightM = round2(runM * Math.tan(pitchRad));
   }
 
@@ -1307,12 +1474,80 @@ export function calculateRoofing(input: RoofingInput): RoofingResult {
   const sheetsCount = Math.max(1, Math.ceil(usefulAreaWithOverlapM2 / usefulPerSheetM2));
   const purchaseTotalAreaM2 = round2(sheetsCount * totalPerSheetM2);
 
-  // Underlayment membrane (75 m2 per roll, 15% overlap between strips)
-  const membraneM2 = Math.ceil(slopesAreaM2 * 1.15);
+  // Underlayment membrane (75 m2 per roll, 15% overlap between strips; 20% at high wind >= V)
+  const isHighWindZone = windRegion.w0Kpa >= 0.6;
+  const isMediumHighWind = windRegion.w0Kpa >= 0.38;
+  const membraneOverlapFactor = isHighWindZone ? 1.2 : 1.15;
+  const membraneM2 = Math.ceil(slopesAreaM2 * membraneOverlapFactor);
   const membraneRolls75m2 = Math.max(1, Math.ceil(membraneM2 / 75));
 
-  // Roofing EPDM screws (~8 pcs per m2 of slope + 10% spare)
-  const screwsCount = Math.ceil(slopesAreaM2 * 8 * 1.1);
+  // Wind pressure & uplift (СП 20.13330)
+  const zEff = buildingHeightM + ridgeHeightM * 0.5;
+  const kTerrain = interpolateTerrainFactor(terrain, zEff);
+  const { cPressure: cWindPressure, cUplift: cWindUplift } = getWindAeroCoeffs(pitchDeg);
+  const gammaWind = 1.4;
+  const windNormPressureKpa = windRegion.w0Kpa * kTerrain * cWindPressure;
+  const windPressureDesignKpa = round2(windNormPressureKpa * gammaWind);
+  const windNormUpliftKpa = windRegion.w0Kpa * kTerrain * cWindUplift;
+  const windUpliftDesignKpa = round2(windNormUpliftKpa * gammaWind);
+  const windPeakKgM2 = Math.round(Math.max(windPressureDesignKpa, windUpliftDesignKpa) * 101.97);
+
+  // Snow shedding coefficient μ(α) per СП 20.13330
+  let snowSlopeFactorMu = 1;
+  if (pitchDeg > 30 && pitchDeg < 60) {
+    snowSlopeFactorMu = round2((60 - pitchDeg) / 30);
+  } else if (pitchDeg >= 60) {
+    snowSlopeFactorMu = 0;
+  }
+  const snowDesignSlopeKpa = round2(snowRegion.sgDesignKpa * snowSlopeFactorMu * cosPitch * cosPitch);
+
+  // Dead weight of roof assembly + rafter (kPa)
+  const deadDesignKpa = 0.5 * cosPitch;
+  const deadServiceKpa = 0.42 * cosPitch;
+  const totalNormalDesignKpa = round2(deadDesignKpa + snowDesignSlopeKpa + windPressureDesignKpa);
+  const totalNormalServiceKpa =
+    deadServiceKpa + (snowDesignSlopeKpa / 1.4) + windNormPressureKpa;
+
+  // Rafter structural verification (СП 64.13330 — Сосна 2 сорт: Ru = 13 МПа, E = 10 000 МПа)
+  const effectiveSpanM = round2(
+    hasCollarTieOrPurlin ? Math.max(1.0, clearSlopeSpanM * 0.58) : clearSlopeSpanM
+  );
+  const spacingM = rafterSpacingMm / 1000;
+  const qDesignLinearNm = totalNormalDesignKpa * 1000 * spacingM; // N/m
+  const qServiceLinearNm = totalNormalServiceKpa * 1000 * spacingM; // N/m
+
+  const bM = rafterSection.widthMm / 1000;
+  const hM = rafterSection.heightMm / 1000;
+  const sectionModulusM3 = (bM * hM * hM) / 6;
+  const momentOfInertiaM4 = (bM * hM * hM * hM) / 12;
+
+  const maxBendingMomentNm = (qDesignLinearNm * effectiveSpanM * effectiveSpanM) / 8;
+  const bendingStressMpa = round2(maxBendingMomentNm / sectionModulusM3 / 1e6);
+  const allowableStressMpa = 13.0;
+  const stressUtilizationPct = Math.round((bendingStressMpa / allowableStressMpa) * 100);
+
+  const eModulusPa = 10_000 * 1e6;
+  const deflectionM =
+    (5 * qServiceLinearNm * Math.pow(effectiveSpanM, 4)) /
+    (384 * eModulusPa * momentOfInertiaM4);
+  const deflectionMm = round2(deflectionM * 1000);
+  const deflectionAllowMm = round2((effectiveSpanM * 1000) / 200);
+  const deflectionUtilizationPct = Math.round((deflectionMm / Math.max(0.1, deflectionAllowMm)) * 100);
+  const maxUtilizationPct = Math.max(stressUtilizationPct, deflectionUtilizationPct);
+  const isRafterSafe = maxUtilizationPct <= 100;
+
+  // Roofing EPDM screws (wind-adjusted: 8 base -> 9 for III-IV -> 11 for V-VII; standing seam uses hidden clips)
+  const screwsPerM2 =
+    profile.kind === 'standing_seam'
+      ? isHighWindZone
+        ? 6
+        : 5
+      : isHighWindZone
+        ? 11
+        : isMediumHighWind
+          ? 9
+          : 8;
+  const screwsCount = Math.ceil(slopesAreaM2 * screwsPerM2 * 1.1);
 
   // Standard 2.0m flashing trims (useful length 1.9m considering 100mm end overlap)
   const ridgeElements2m =
@@ -1323,30 +1558,114 @@ export function calculateRoofing(input: RoofingInput): RoofingResult {
       : ridgeLengthM * 2 + rafterLengthM * 2;
   const flashingElements2m = Math.max(2, Math.ceil(totalPerimeterTrimM / 1.9));
 
-  // Timber batten 25x100 (step 350mm) + counter-batten 50x50 along rafters
-  const battenLinearM = Math.ceil((slopesAreaM2 / 0.35) * 1.08);
-  const battenTimberM3 = round2(battenLinearM * 0.025 * 0.1 + slopesAreaM2 * 0.004);
+  // Batten thickness upgrades to 32x100 in wind zones >= IV or wide rafter spacing (> 600mm)
+  const battenThicknessMm = windRegion.w0Kpa >= 0.48 || rafterSpacingMm > 600 ? 32 : 25;
+  const battenStepM = profile.kind === 'standing_seam' ? 0.25 : 0.35;
+  const battenLinearM = Math.ceil((slopesAreaM2 / battenStepM) * 1.08);
+  const battenTimberM3 = round2(battenLinearM * (battenThicknessMm / 1000) * 0.1 + slopesAreaM2 * 0.004);
 
-  const kindLabel = profile.kind === 'metal_tile' ? 'Металлочерепица' : 'Профнастил';
+  // Rafters, wall plates (mauerlat) & ridge/collar ties framing BOM
+  const rafterRowsPerSlope = Math.ceil(ridgeLengthM / spacingM) + 1;
+  const slopesCount = input.roofGeometry === 'gable' ? 2 : 1;
+  const raftersCount = rafterRowsPerSlope * slopesCount;
+  const rafterTotalLinearM = raftersCount * rafterLengthM * 1.08;
+  const rafterBoards6mCount = Math.max(2, Math.ceil(rafterTotalLinearM / 6));
+  const rafterVolumeM3 = round2(rafterTotalLinearM * bM * hM);
+
+  const mauerlatLengthM = ridgeLengthM * 2; // two supporting longitudinal walls
+  const mauerlatVolumeM3 = round2(mauerlatLengthM * 0.15 * 0.15 * 1.05);
+
+  // Ridge purlin / wall strut + collar ties if gable or intermediate support selected
+  const ridgeAndPurlinLinearM =
+    (input.roofGeometry === 'gable' ? ridgeLengthM : 0) +
+    (hasCollarTieOrPurlin ? ridgeLengthM * slopesCount : 0);
+  const collarTieCount = hasCollarTieOrPurlin && input.roofGeometry === 'gable' ? rafterRowsPerSlope : 0;
+  const collarTieLinearM = collarTieCount * Math.max(2, clearSlopeSpanM * 0.9);
+  const collarAndRidgeVolumeM3 = round2(
+    ridgeAndPurlinLinearM * 0.1 * 0.2 * 1.05 + collarTieLinearM * 0.05 * 0.15 * 1.08
+  );
+  const totalFramingTimberM3 = round2(
+    rafterVolumeM3 + mauerlatVolumeM3 + collarAndRidgeVolumeM3 + battenTimberM3
+  );
+
+  // Anti-uplift hardware (reinforced corner brackets + threaded anchor studs M12)
+  const upliftMultiplier = windRegion.w0Kpa >= 0.48 ? 2 : 1;
+  const windAnchorKits = raftersCount * upliftMultiplier;
+  const mauerlatAnchorsCount = Math.ceil(mauerlatLengthM / (windRegion.w0Kpa >= 0.48 ? 0.9 : 1.2));
+
+  // Fire-bio antiseptic (~0.25 L/m2 of timber surface)
+  const timberSurfaceApproxM2 =
+    rafterTotalLinearM * 2 * (bM + hM) +
+    mauerlatLengthM * 0.6 +
+    battenLinearM * 0.25;
+  const antisepticLiters = Math.max(5, Math.ceil(timberSurfaceApproxM2 * 0.25));
+
+  const kindLabel =
+    profile.kind === 'metal_tile'
+      ? 'Металлочерепица'
+      : profile.kind === 'standing_seam'
+        ? 'Кликфальц'
+        : 'Профнастил';
+
+  const screwProductName =
+    profile.kind === 'standing_seam'
+      ? 'Саморезы с пресс-шайбой 4.2×25 мм в замок кликфальца'
+      : 'Саморезы кровельные 4.8×35 мм с EPDM-шайбой (в цвет)';
 
   const summaryLines: EstimateLineItem[] = [
     {
       name: profile.label,
       quantity: purchaseTotalAreaM2,
       unit: 'м²',
-      note: `${sheetsCount} лист. по ${sheetLengthM} м; скаты ${slopesAreaM2} м² (уклон ${pitchDeg}°), нахлёст и подрезка +${overlapPercentApplied}% и боковой замок`,
+      note: `${sheetsCount} лист. по ${sheetLengthM} м; скаты ${slopesAreaM2} м² (уклон ${pitchDeg}°), нахлёст +${overlapPercentApplied}%`,
     },
     {
-      name: 'Гидро-ветрозащитная плёнка / мембрана (рулон 75 м²)',
+      name: `Стропильная доска ${rafterSection.widthMm}×${rafterSection.heightMm} мм (6 м)`,
+      quantity: rafterVolumeM3,
+      unit: 'м³',
+      note: `${raftersCount} строп. ног длиной ${rafterLengthM} м (шаг ${rafterSpacingMm} мм) ≈ ${rafterBoards6mCount} досок 6 м; нагрузка ${maxUtilizationPct}%`,
+    },
+    {
+      name: 'Брус мауэрлата 150×150 мм',
+      quantity: mauerlatVolumeM3,
+      unit: 'м³',
+      note: `длина по стенам ${round2(mauerlatLengthM)} пог. м (+5% запас)`,
+    },
+    ...(collarAndRidgeVolumeM3 > 0
+      ? [
+          {
+            name: 'Прогоны 100×200 мм и затяжки/подкосы 50×150 мм',
+            quantity: collarAndRidgeVolumeM3,
+            unit: 'м³',
+            note: hasCollarTieOrPurlin
+              ? 'коньковый прогон + промежуточные прогоны/затяжки'
+              : 'коньковый брус 100×200 мм',
+          },
+        ]
+      : []),
+    {
+      name: `Доска обрешётки ${battenThicknessMm}×100 мм + контробрешётка 50×50 мм`,
+      quantity: battenTimberM3,
+      unit: 'м³',
+      note: `${battenThicknessMm === 32 ? 'усиленная 32×100 мм (ветровой район/шаг)' : 'стандарт 25×100 мм'} + вентзазор 50 мм`,
+    },
+    {
+      name: 'Гидро-ветрозащитная СДМ-мембрана (рулон 75 м²)',
       quantity: membraneRolls75m2,
       unit: 'рул.',
-      note: `покрытие ${membraneM2} м² с перехлёстом полотен 15%`,
+      note: `покрытие ${membraneM2} м² (перехлёст ${isHighWindZone ? '20% для ветровых зон' : '15%'})`,
     },
     {
-      name: 'Саморезы кровельные 4.8×35 мм с EPDM-шайбой (в цвет)',
+      name: screwProductName,
       quantity: screwsCount,
       unit: 'шт.',
-      note: 'расход 8 шт./м² + 10% запас',
+      note: `усиление под ветер (${windRegion.id} р-н): ${screwsPerM2} шт./м² + 10% запас`,
+    },
+    {
+      name: 'Усиленные перфорированные уголки 90×90 + анкер-шпильки М12',
+      quantity: windAnchorKits,
+      unit: 'компл.',
+      note: `противоветровая фиксация стропил (${windUpliftDesignKpa} кПа отрыв) + ${mauerlatAnchorsCount} анкеров мауэрлата`,
     },
     ...(ridgeElements2m > 0
       ? [
@@ -1362,13 +1681,13 @@ export function calculateRoofing(input: RoofingInput): RoofingResult {
       name: 'Планки карнизные и ветровые/торцевые (2.0 м)',
       quantity: flashingElements2m,
       unit: 'шт.',
-      note: `${kindLabel}: периметр карнизов и фронтонов`,
+      note: `${kindLabel}: защита торцов и карнизов от ветрового подрыва`,
     },
     {
-      name: 'Доска обрешётки 25×100 мм + контробрешётка 50×50 мм',
-      quantity: battenTimberM3,
-      unit: 'м³',
-      note: 'шаг 350 мм под волну и вентзазор 50 мм',
+      name: 'Огнебиозащитный состав для стропил (1 группа)',
+      quantity: antisepticLiters,
+      unit: 'л',
+      note: `обработка всего каркаса кровли (~${totalFramingTimberM3} м³ леса)`,
     },
   ];
 
@@ -1387,11 +1706,96 @@ export function calculateRoofing(input: RoofingInput): RoofingResult {
     purchaseTotalAreaM2,
     membraneM2,
     membraneRolls75m2,
+    screwsPerM2,
     screwsCount,
     ridgeElements2m,
     flashingElements2m,
+    battenThicknessMm,
     battenTimberM3,
+    windRegion,
+    terrain,
+    snowRegion,
+    rafterSection,
+    rafterSpacingMm,
+    hasCollarTieOrPurlin,
+    kTerrain,
+    cWindPressure,
+    cWindUplift,
+    windPressureDesignKpa,
+    windUpliftDesignKpa,
+    windPeakKgM2,
+    snowSlopeFactorMu,
+    snowDesignSlopeKpa,
+    totalNormalDesignKpa,
+    effectiveSpanM,
+    bendingStressMpa,
+    allowableStressMpa,
+    stressUtilizationPct,
+    deflectionMm,
+    deflectionAllowMm,
+    deflectionUtilizationPct,
+    maxUtilizationPct,
+    isRafterSafe,
+    raftersCount,
+    rafterBoards6mCount,
+    rafterVolumeM3,
+    mauerlatVolumeM3,
+    collarAndRidgeVolumeM3,
+    totalFramingTimberM3,
+    windAnchorKits,
+    mauerlatAnchorsCount,
+    antisepticLiters,
     summaryLines,
+  };
+}
+
+export interface RafterRecommendation {
+  rafterSectionId: RafterSectionId;
+  rafterSpacingMm: number;
+  hasCollarTieOrPurlin: boolean;
+  maxUtilizationPct: number;
+}
+
+export function recommendRafterConfig(input: RoofingInput): RafterRecommendation {
+  const candidates: Array<{
+    rafterSectionId: RafterSectionId;
+    rafterSpacingMm: number;
+    hasCollarTieOrPurlin: boolean;
+  }> = [
+    { rafterSectionId: '50x150', rafterSpacingMm: 600, hasCollarTieOrPurlin: false },
+    { rafterSectionId: '50x200', rafterSpacingMm: 600, hasCollarTieOrPurlin: false },
+    { rafterSectionId: '50x200', rafterSpacingMm: 500, hasCollarTieOrPurlin: false },
+    { rafterSectionId: '50x250', rafterSpacingMm: 600, hasCollarTieOrPurlin: false },
+    { rafterSectionId: '50x250', rafterSpacingMm: 450, hasCollarTieOrPurlin: false },
+    { rafterSectionId: '50x200', rafterSpacingMm: 600, hasCollarTieOrPurlin: true },
+    { rafterSectionId: '50x250', rafterSpacingMm: 600, hasCollarTieOrPurlin: true },
+    { rafterSectionId: '100x200', rafterSpacingMm: 500, hasCollarTieOrPurlin: true },
+    { rafterSectionId: '100x200', rafterSpacingMm: 400, hasCollarTieOrPurlin: true },
+  ];
+
+  let bestFallback: RafterRecommendation | null = null;
+  for (const cand of candidates) {
+    const res = calculateRoofing({
+      ...input,
+      ...cand,
+    });
+    const current: RafterRecommendation = {
+      ...cand,
+      maxUtilizationPct: res.maxUtilizationPct,
+    };
+    if (!bestFallback || current.maxUtilizationPct < bestFallback.maxUtilizationPct) {
+      bestFallback = current;
+    }
+    if (res.maxUtilizationPct <= 95) {
+      return current;
+    }
+  }
+
+  return bestFallback ?? {
+    rafterSectionId: '100x200',
+    rafterSpacingMm: 400,
+    hasCollarTieOrPurlin: true,
+    maxUtilizationPct: 100,
   };
 }
 

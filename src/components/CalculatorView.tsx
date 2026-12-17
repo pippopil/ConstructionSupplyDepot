@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Plus, Check, RotateCcw, ArrowLeftRight, Scan } from 'lucide-react';
+import { Plus, Check, RotateCcw, ArrowLeftRight, Scan, Wind, ShieldCheck, AlertTriangle } from 'lucide-react';
 import {
   MASONRY_UNITS,
   calculateMasonry,
@@ -9,7 +9,12 @@ import {
   SCREED_MESH_SPECS,
   calculateConcreteOrScreed,
   ROOFING_PROFILES,
+  WIND_REGIONS,
+  WIND_TERRAINS,
+  SNOW_REGIONS,
+  RAFTER_SECTIONS,
   calculateRoofing,
+  recommendRafterConfig,
   calculateDrywall,
   calculatePlasterAndPaint,
   calculateTile,
@@ -27,6 +32,10 @@ import {
   type ConcreteGrade,
   type RoofingAreaInputMode,
   type RoofGeometryType,
+  type WindRegionId,
+  type WindTerrainType,
+  type SnowRegionId,
+  type RafterSectionId,
   type DrywallMode,
   type EstimateLineItem,
   type RoomLightingType,
@@ -47,7 +56,7 @@ const TABS: Array<{ id: CalculatorTabId; label: string; subtitle: string }> = [
   { id: 'foundation', label: 'Бетон фундамента', subtitle: 'Лента и плита, запас 5–10%' },
   { id: 'screed', label: 'Стяжка пола', subtitle: 'Пескобетон, сетка, лента' },
   { id: 'concrete', label: 'Бетон и раствор', subtitle: 'Плита, отмостка, самомес' },
-  { id: 'roofing', label: 'Кровля и скаты', subtitle: 'Металлочерепица, профнастил' },
+  { id: 'roofing', label: 'Кровля и стропила', subtitle: 'Покрытие, ветер, стропила' },
   { id: 'drywall', label: 'Перегородки ГКЛ', subtitle: 'Профили ПН/ПС, листы, минвата' },
   { id: 'finishing', label: 'Отделка и краска', subtitle: 'Смеси, маяки, грунт' },
   { id: 'tile', label: 'Плитка и клей', subtitle: 'Раскладка, клей C1/C2, затирка' },
@@ -120,7 +129,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   const [concBagKg, setConcBagKg] = useState<25 | 40 | 50>(25);
   const [concReserve, setConcReserve] = useState(5);
 
-  // 4. Roofing state
+  // 4. Roofing & Rafter Wind Engineering state
   const [roofProfileId, setRoofProfileId] = useState('metal_tile_monterrey');
   const [roofAreaMode, setRoofAreaMode] = useState<RoofingAreaInputMode>('by_footprint');
   const [roofGeometry, setRoofGeometry] = useState<RoofGeometryType>('gable');
@@ -131,6 +140,13 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   const [roofPitchDeg, setRoofPitchDeg] = useState(30);
   const [roofOverlapPct, setRoofOverlapPct] = useState(12);
   const [roofSheetLenM, setRoofSheetLenM] = useState(3.5);
+  const [roofWindZone, setRoofWindZone] = useState<WindRegionId>('II');
+  const [roofTerrainType, setRoofTerrainType] = useState<WindTerrainType>('B');
+  const [roofSnowZone, setRoofSnowZone] = useState<SnowRegionId>('III');
+  const [roofBuildingHeightM, setRoofBuildingHeightM] = useState(6);
+  const [roofRafterSectionId, setRoofRafterSectionId] = useState<RafterSectionId>('50x200');
+  const [roofRafterSpacingMm, setRoofRafterSpacingMm] = useState(600);
+  const [roofHasCollarTie, setRoofHasCollarTie] = useState(false);
 
   // 3. Drywall state
   const [dwLengthM, setDwLengthM] = useState(4.5);
@@ -290,6 +306,13 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
         pitchDeg: roofPitchDeg,
         overlapPercent: roofOverlapPct,
         sheetLengthM: roofSheetLenM,
+        windZone: roofWindZone,
+        terrainType: roofTerrainType,
+        snowZone: roofSnowZone,
+        buildingHeightM: roofBuildingHeightM,
+        rafterSectionId: roofRafterSectionId,
+        rafterSpacingMm: roofRafterSpacingMm,
+        hasCollarTieOrPurlin: roofHasCollarTie,
       }),
     [
       roofProfileId,
@@ -302,6 +325,13 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       roofPitchDeg,
       roofOverlapPct,
       roofSheetLenM,
+      roofWindZone,
+      roofTerrainType,
+      roofSnowZone,
+      roofBuildingHeightM,
+      roofRafterSectionId,
+      roofRafterSpacingMm,
+      roofHasCollarTie,
     ]
   );
 
@@ -624,21 +654,21 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
         };
       case 'roofing':
         return {
-          defaultTitle: `Кровля: ${roofingRes.profile.label.split('(')[0].trim()}`,
-          objectTypeLabel: 'Кровля и скаты',
-          dimensionsSummary: `скаты ${roofingRes.slopesAreaM2} м², уклон ${roofingRes.pitchDeg}°, нахлёст ${roofingRes.overlapPercentApplied}%`,
+          defaultTitle: `Кровля и стропила: ${roofingRes.profile.label.split('(')[0].trim()}`,
+          objectTypeLabel: 'Кровля и стропила',
+          dimensionsSummary: `скаты ${roofingRes.slopesAreaM2} м², ${roofingRes.pitchDeg}°, ветер ${roofingRes.windRegion.id} (${roofingRes.windUpliftDesignKpa} кПа)`,
           lines: roofingRes.summaryLines,
           kpis: [
-            { label: 'К закупке (габарит)', value: String(roofingRes.purchaseTotalAreaM2), unit: 'м²' },
-            { label: `Листов (${roofSheetLenM} м)`, value: String(roofingRes.sheetsCount), unit: 'шт.' },
-            { label: 'Площадь скатов', value: String(roofingRes.slopesAreaM2), unit: 'м²' },
-            { label: 'Саморезы EPDM', value: String(roofingRes.screwsCount), unit: 'шт.' },
+            { label: 'Покрытие (габарит)', value: String(roofingRes.purchaseTotalAreaM2), unit: `м² (${roofingRes.sheetsCount} л.)` },
+            { label: 'Весь лес каркаса', value: String(roofingRes.totalFramingTimberM3), unit: 'м³' },
+            { label: 'Стропила (6 м)', value: String(roofingRes.rafterBoards6mCount), unit: `досок (${roofingRes.rafterSection.widthMm}×${roofingRes.rafterSection.heightMm})` },
+            { label: 'Загрузка стропил', value: `${roofingRes.maxUtilizationPct}%`, unit: roofingRes.isRafterSafe ? 'норма СП' : 'ПЕРЕГРУЗ' },
           ],
           diagram: {
             primary: `S скатов = ${roofingRes.slopesAreaM2} м²`,
-            secondary: `Уклон α = ${roofingRes.pitchDeg}°`,
-            tertiary: `Нахлёст +${roofingRes.overlapPercentApplied}% · стропило ${roofingRes.rafterLengthM} м`,
-            meta: `К заказу ${roofingRes.purchaseTotalAreaM2} м² · ${roofingRes.sheetsCount} лист.`,
+            secondary: `Уклон ${roofingRes.pitchDeg}° · шаг ${roofingRes.rafterSpacingMm} мм`,
+            tertiary: `Стропило ${roofingRes.rafterLengthM} м · лес ${roofingRes.totalFramingTimberM3} м³`,
+            meta: `${roofingRes.rafterSection.widthMm}×${roofingRes.rafterSection.heightMm} · загрузка ${roofingRes.maxUtilizationPct}%`,
           },
         };
     }
@@ -881,6 +911,13 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                   setRoofPitchDeg(30);
                   setRoofOverlapPct(12);
                   setRoofSheetLenM(3.5);
+                  setRoofWindZone('II');
+                  setRoofTerrainType('B');
+                  setRoofSnowZone('III');
+                  setRoofBuildingHeightM(6);
+                  setRoofRafterSectionId('50x200');
+                  setRoofRafterSpacingMm(600);
+                  setRoofHasCollarTie(false);
                 } else if (activeTab === 'drywall') {
                   setDwLengthM(4.5);
                   setDwHeightM(2.7);
@@ -2083,6 +2120,132 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                   Коэф. уклона 1/cos({roofingRes.pitchDeg}°) = {roofingRes.slopeFactor} · стропило {roofingRes.rafterLengthM} м · высота конька {roofingRes.ridgeHeightM} м
                 </p>
               </div>
+
+              {/* Wind Loads & Rafter Framing Section (СП 20.13330 / СП 64.13330) */}
+              <div className="pt-3 border-t border-slate-200 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <Wind className="w-3.5 h-3.5 text-[#0284C7]" />
+                    Ветровая нагрузка и стропила (СП 20.13330)
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    w₀={roofingRes.windRegion.w0Kpa} кПа · k={roofingRes.kTerrain}
+                  </span>
+                </div>
+
+                <div>
+                  <label htmlFor="roof-wind-zone" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Ветровой район (СП 20.13330)
+                  </label>
+                  <select
+                    id="roof-wind-zone"
+                    value={roofWindZone}
+                    onChange={(e) => setRoofWindZone(e.target.value as WindRegionId)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30 focus:border-[#C2410C]"
+                  >
+                    {WIND_REGIONS.map((wr) => (
+                      <option key={wr.id} value={wr.id}>
+                        {wr.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500 mt-1">{roofingRes.windRegion.citiesHint}</p>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium text-slate-700 mb-1.5">Тип местности (открытость)</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {WIND_TERRAINS.map((ter) => (
+                      <button
+                        key={ter.id}
+                        type="button"
+                        onClick={() => setRoofTerrainType(ter.id)}
+                        className={`py-1.5 px-2 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap truncate ${
+                          roofTerrainType === ter.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {ter.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="roof-snow-zone" className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Снеговой район (учёт в стропилах)
+                    </label>
+                    <select
+                      id="roof-snow-zone"
+                      value={roofSnowZone}
+                      onChange={(e) => setRoofSnowZone(e.target.value as SnowRegionId)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30 focus:border-[#C2410C]"
+                    >
+                      {SNOW_REGIONS.map((sr) => (
+                        <option key={sr.id} value={sr.id}>
+                          {sr.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <NumberField
+                    id="roof-building-h"
+                    label="Высота стен до карниза (м)"
+                    value={roofBuildingHeightM}
+                    min={2.5}
+                    max={20}
+                    step={0.5}
+                    onChange={setRoofBuildingHeightM}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="roof-rafter-section" className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Сечение стропильной ноги
+                    </label>
+                    <select
+                      id="roof-rafter-section"
+                      value={roofRafterSectionId}
+                      onChange={(e) => setRoofRafterSectionId(e.target.value as RafterSectionId)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30 focus:border-[#C2410C]"
+                    >
+                      {RAFTER_SECTIONS.map((rs) => (
+                        <option key={rs.id} value={rs.id}>
+                          {rs.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <NumberField
+                    id="roof-rafter-spacing"
+                    label="Шаг стропил по осям (мм)"
+                    value={roofRafterSpacingMm}
+                    min={300}
+                    max={1200}
+                    step={50}
+                    onChange={setRoofRafterSpacingMm}
+                  />
+                </div>
+
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 cursor-pointer">
+                  <input
+                    id="roof-collar-tie"
+                    type="checkbox"
+                    checked={roofHasCollarTie}
+                    onChange={(e) => setRoofHasCollarTie(e.target.checked)}
+                    className="mt-0.5 accent-[#C2410C]"
+                  />
+                  <span className="text-xs text-slate-700 leading-snug">
+                    <span className="font-semibold text-slate-900 block">Промежуточный прогон / затяжка со стойками</span>
+                    Уменьшает расчётный пролёт стропила до {roofingRes.effectiveSpanM} м и снижает прогиб
+                  </span>
+                </label>
+              </div>
             </div>
           )}
 
@@ -2137,6 +2300,19 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
             metaText={currentSummary.diagram.meta}
             foundationType={activeTab === 'foundation' ? fndType : undefined}
             roofGeometry={activeTab === 'roofing' ? roofGeometry : undefined}
+            roofEngineering={
+              activeTab === 'roofing'
+                ? {
+                    pitchDeg: roofingRes.pitchDeg,
+                    windZone: roofingRes.windRegion.id,
+                    windUpliftKpa: roofingRes.windUpliftDesignKpa,
+                    maxUtilizationPct: roofingRes.maxUtilizationPct,
+                    isSafe: roofingRes.isRafterSafe,
+                    hasCollarTie: roofingRes.hasCollarTieOrPurlin,
+                    rafterLabel: `${roofingRes.rafterSection.widthMm}×${roofingRes.rafterSection.heightMm}`,
+                  }
+                : undefined
+            }
             lightingGrid={
               activeTab === 'lighting'
                 ? {
@@ -2147,6 +2323,106 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                 : undefined
             }
           />
+
+          {activeTab === 'roofing' && (
+            <div
+              data-testid="roof-engineering-card"
+              className={`rounded-lg border p-4 space-y-3 ${
+                roofingRes.isRafterSafe
+                  ? 'bg-emerald-50/60 border-emerald-200'
+                  : 'bg-red-50/80 border-red-300'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {roofingRes.isRafterSafe ? (
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                  )}
+                  <h3 className={`text-sm font-bold ${roofingRes.isRafterSafe ? 'text-emerald-950' : 'text-red-950'}`}>
+                    {roofingRes.isRafterSafe
+                      ? `Стропильная система проходит по СП 64.13330 (загрузка ${roofingRes.maxUtilizationPct}%)`
+                      : `Перегруз стропил (${roofingRes.maxUtilizationPct}% > 100%) — требуется усиление!`}
+                  </h3>
+                </div>
+                {!roofingRes.isRafterSafe && (
+                  <button
+                    type="button"
+                    data-testid="btn-recommend-rafter"
+                    onClick={() => {
+                      const rec = recommendRafterConfig({
+                        profileId: roofProfileId,
+                        areaInputMode: roofAreaMode,
+                        roofGeometry,
+                        houseLengthM: roofHouseLenM,
+                        houseWidthM: roofHouseWidM,
+                        overhangCm: roofOverhangCm,
+                        directSlopesAreaM2: roofDirectAreaM2,
+                        pitchDeg: roofPitchDeg,
+                        overlapPercent: roofOverlapPct,
+                        sheetLengthM: roofSheetLenM,
+                        windZone: roofWindZone,
+                        terrainType: roofTerrainType,
+                        snowZone: roofSnowZone,
+                        buildingHeightM: roofBuildingHeightM,
+                        rafterSectionId: roofRafterSectionId,
+                        rafterSpacingMm: roofRafterSpacingMm,
+                        hasCollarTieOrPurlin: roofHasCollarTie,
+                      });
+                      setRoofRafterSectionId(rec.rafterSectionId);
+                      setRoofRafterSpacingMm(rec.rafterSpacingMm);
+                      setRoofHasCollarTie(rec.hasCollarTieOrPurlin);
+                    }}
+                    className="px-3 py-1.5 rounded-md bg-red-700 hover:bg-red-800 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    Подобрать безопасное сечение
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="bg-white/90 rounded-md border border-slate-200/80 p-2.5">
+                  <div className="text-slate-500">Ветровой отрыв / давл.</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {roofingRes.windUpliftDesignKpa} / {roofingRes.windPressureDesignKpa} кПа
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono">пик {roofingRes.windPeakKgM2} кг/м²</div>
+                </div>
+
+                <div className="bg-white/90 rounded-md border border-slate-200/80 p-2.5">
+                  <div className="text-slate-500">Снег + пирог (норм. на скат)</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {roofingRes.totalNormalDesignKpa} кПа
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono">сброс μ={roofingRes.snowSlopeFactorMu}</div>
+                </div>
+
+                <div className="bg-white/90 rounded-md border border-slate-200/80 p-2.5">
+                  <div className="text-slate-500">Изгиб стропила σ</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {roofingRes.bendingStressMpa} / {roofingRes.allowableStressMpa} МПа
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono">запас {roofingRes.stressUtilizationPct}%</div>
+                </div>
+
+                <div className="bg-white/90 rounded-md border border-slate-200/80 p-2.5">
+                  <div className="text-slate-500">Прогиб f (допуск L/200)</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {roofingRes.deflectionMm} / {roofingRes.deflectionAllowMm} мм
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono">использ. {roofingRes.deflectionUtilizationPct}%</div>
+                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-4 gap-y-1 font-mono">
+                <span>Стропил: {roofingRes.raftersCount} ног (пролёт {roofingRes.effectiveSpanM} м)</span>
+                <span>Крепёж: {roofingRes.screwsPerM2} шт./м²</span>
+                <span>Обрешётка: {roofingRes.battenThicknessMm}×100 мм</span>
+                <span>Антисептик: {roofingRes.antisepticLiters} л</span>
+              </div>
+            </div>
+          )}
 
           {/* Detailed Materials Breakdown Table */}
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">

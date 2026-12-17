@@ -12,6 +12,16 @@ export type CalculatorTabId =
   | 'timber'
   | 'lighting';
 
+interface RoofEngineeringOverlay {
+  pitchDeg: number;
+  windZone: string;
+  windUpliftKpa: number;
+  maxUtilizationPct: number;
+  isSafe: boolean;
+  hasCollarTie: boolean;
+  rafterLabel: string;
+}
+
 interface BlueprintDiagramProps {
   mode: CalculatorTabId;
   primaryLabel: string;
@@ -21,6 +31,7 @@ interface BlueprintDiagramProps {
   lightingGrid?: { rows: number; cols: number; count: number };
   foundationType?: 'strip' | 'slab';
   roofGeometry?: 'gable' | 'single_slope';
+  roofEngineering?: RoofEngineeringOverlay;
 }
 
 export const BlueprintDiagram: React.FC<BlueprintDiagramProps> = ({
@@ -32,6 +43,7 @@ export const BlueprintDiagram: React.FC<BlueprintDiagramProps> = ({
   lightingGrid,
   foundationType = 'strip',
   roofGeometry = 'gable',
+  roofEngineering,
 }) => {
   return (
     <div
@@ -316,35 +328,90 @@ export const BlueprintDiagram: React.FC<BlueprintDiagramProps> = ({
             );
           })()}
 
-          {mode === 'roofing' && (
-            <g>
-              {roofGeometry === 'gable' ? (
-                <>
-                  {/* Gable roof profile + sheet overlap callout */}
-                  <polygon points="48,96 180,28 312,96" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1.6" />
-                  <line x1="36" y1="102" x2="180" y2="28" stroke="#C2410C" strokeWidth="2.2" />
-                  <line x1="180" y1="28" x2="324" y2="102" stroke="#C2410C" strokeWidth="2.2" />
-                  {/* Ridge & eaves baseline */}
-                  <line x1="48" y1="96" x2="312" y2="96" stroke="#64748B" strokeWidth="1.2" strokeDasharray="4 2" />
-                  <line x1="180" y1="28" x2="180" y2="96" stroke="#94A3B8" strokeWidth="1" strokeDasharray="3 2" />
-                  {/* Angle arc */}
-                  <path d="M 88 96 A 40 40 0 0 0 82 78" fill="none" stroke="#1D4ED8" strokeWidth="1.3" />
-                  <text x="180" y="128" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
-                    {primaryLabel} · {secondaryLabel}
+          {mode === 'roofing' && (() => {
+            const visualDeg = Math.min(44, Math.max(10, roofEngineering?.pitchDeg ?? 30));
+            const visualRad = (visualDeg * Math.PI) / 180;
+            const loadColor = roofEngineering ? (roofEngineering.isSafe ? '#15803D' : '#DC2626') : '#1E293B';
+
+            if (roofGeometry === 'gable') {
+              const eaveY = 98;
+              const halfSpan = 122;
+              const ridgeX = 180;
+              const ridgeRise = Math.min(68, Math.max(20, Math.round(halfSpan * Math.tan(visualRad))));
+              const ridgeY = eaveY - ridgeRise;
+              const leftWallX = ridgeX - halfSpan;
+              const rightWallX = ridgeX + halfSpan;
+              const tieY = Math.round(eaveY - ridgeRise * 0.48);
+              const tieDx = Math.round(halfSpan * 0.52);
+
+              return (
+                <g>
+                  {/* Wind vector arrows from left */}
+                  <g stroke="#0284C7" strokeWidth="1.3">
+                    <line x1="12" y1="54" x2="48" y2="54" />
+                    <polyline points="43,50 49,54 43,58" fill="none" />
+                    <line x1="16" y1="70" x2="44" y2="70" />
+                    <polyline points="39,66 45,70 39,74" fill="none" />
+                  </g>
+                  <text x="12" y="46" className="fill-[#0369A1] text-[8.5px] font-mono font-bold">
+                    W {roofEngineering ? `${roofEngineering.windZone}` : ''}
                   </text>
-                  {tertiaryLabel && (
-                    <text x="180" y="142" textAnchor="middle" className="fill-slate-600 text-[9px] font-mono">
-                      {tertiaryLabel}
+
+                  {/* Leeward uplift suction arrow */}
+                  <g stroke="#EA580C" strokeWidth="1.2">
+                    <line x1="252" y1={ridgeY + Math.round(ridgeRise * 0.45)} x2="266" y2={ridgeY + Math.round(ridgeRise * 0.45) - 18} />
+                    <polyline
+                      points={`260,${ridgeY + Math.round(ridgeRise * 0.45) - 15} 266,${ridgeY + Math.round(ridgeRise * 0.45) - 18} 267,${ridgeY + Math.round(ridgeRise * 0.45) - 11}`}
+                      fill="none"
+                    />
+                  </g>
+
+                  {/* Gable roof structural truss triangle */}
+                  <polygon
+                    points={`${leftWallX},${eaveY} ${ridgeX},${ridgeY} ${rightWallX},${eaveY}`}
+                    fill="url(#hatch)"
+                    fillOpacity="0.65"
+                    stroke="#334155"
+                    strokeWidth="1.3"
+                  />
+
+                  {/* Rafter chords */}
+                  <line x1={leftWallX - 12} y1={eaveY + 6} x2={ridgeX} y2={ridgeY} stroke="#92400E" strokeWidth="4" strokeLinecap="round" />
+                  <line x1={ridgeX} y1={ridgeY} x2={rightWallX + 12} y2={eaveY + 6} stroke="#92400E" strokeWidth="4" strokeLinecap="round" />
+
+                  {/* Roof covering line */}
+                  <line x1={leftWallX - 14} y1={eaveY + 2} x2={ridgeX} y2={ridgeY - 3} stroke="#C2410C" strokeWidth="2" />
+                  <line x1={ridgeX} y1={ridgeY - 3} x2={rightWallX + 14} y2={eaveY + 2} stroke="#C2410C" strokeWidth="2" />
+
+                  {/* Wall plates (Mauerlat 150x150) */}
+                  <rect x={leftWallX - 5} y={eaveY - 4} width="10" height="8" fill="#B45309" stroke="#78350F" strokeWidth="1" />
+                  <rect x={rightWallX - 5} y={eaveY - 4} width="10" height="8" fill="#B45309" stroke="#78350F" strokeWidth="1" />
+
+                  {/* Optional intermediate collar tie & purlin posts */}
+                  {roofEngineering?.hasCollarTie && (
+                    <g>
+                      <line x1={ridgeX - tieDx} y1={tieY} x2={ridgeX + tieDx} y2={tieY} stroke="#92400E" strokeWidth="2.8" />
+                      <line x1={ridgeX - tieDx} y1={tieY} x2={ridgeX - tieDx} y2={eaveY} stroke="#78350F" strokeWidth="1.5" strokeDasharray="3 2" />
+                      <line x1={ridgeX + tieDx} y1={tieY} x2={ridgeX + tieDx} y2={eaveY} stroke="#78350F" strokeWidth="1.5" strokeDasharray="3 2" />
+                    </g>
+                  )}
+
+                  {/* Ridge centerline & base tie */}
+                  <line x1={leftWallX} y1={eaveY} x2={rightWallX} y2={eaveY} stroke="#64748B" strokeWidth="1.1" strokeDasharray="4 2" />
+                  <line x1={ridgeX} y1={ridgeY} x2={ridgeX} y2={eaveY} stroke="#94A3B8" strokeWidth="1" strokeDasharray="3 2" />
+
+                  {/* Pitch angle arc + text */}
+                  <path d={`M ${leftWallX + 36} ${eaveY} A 36 36 0 0 0 ${leftWallX + Math.round(36 * Math.cos(visualRad))} ${eaveY - Math.round(36 * Math.sin(visualRad))}`} fill="none" stroke="#1D4ED8" strokeWidth="1.3" />
+                  <text x={leftWallX + 44} y={eaveY - 6} className="fill-[#1D4ED8] text-[8.5px] font-mono font-bold">
+                    {roofEngineering ? `${roofEngineering.pitchDeg}°` : ''}
+                  </text>
+
+                  {roofEngineering && (
+                    <text x="348" y="24" textAnchor="end" fill={loadColor} className="text-[8.5px] font-mono font-bold">
+                      {roofEngineering.rafterLabel} · {roofEngineering.maxUtilizationPct}%
                     </text>
                   )}
-                </>
-              ) : (
-                <>
-                  {/* Single-slope roof profile */}
-                  <polygon points="54,96 54,68 306,32 306,96" fill="url(#hatch)" stroke="#1E293B" strokeWidth="1.5" />
-                  <line x1="38" y1="70" x2="322" y2="30" stroke="#C2410C" strokeWidth="2.2" />
-                  <line x1="54" y1="68" x2="306" y2="68" stroke="#94A3B8" strokeWidth="1" strokeDasharray="3 2" />
-                  <path d="M 105 68 A 48 48 0 0 0 102 60" fill="none" stroke="#1D4ED8" strokeWidth="1.3" />
+
                   <text x="180" y="124" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
                     {primaryLabel} · {secondaryLabel}
                   </text>
@@ -353,10 +420,66 @@ export const BlueprintDiagram: React.FC<BlueprintDiagramProps> = ({
                       {tertiaryLabel}
                     </text>
                   )}
-                </>
-              )}
-            </g>
-          )}
+                </g>
+              );
+            }
+
+            // Single-slope roof engineering blueprint
+            const leftX = 64;
+            const rightX = 296;
+            const lowY = 92;
+            const rise = Math.min(54, Math.max(18, Math.round((rightX - leftX) * 0.28 * Math.tan(visualRad) * 1.4)));
+            const highY = lowY - rise;
+
+            return (
+              <g>
+                {/* Wind arrows */}
+                <g stroke="#0284C7" strokeWidth="1.3">
+                  <line x1="12" y1="54" x2="44" y2="54" />
+                  <polyline points="39,50 45,54 39,58" fill="none" />
+                </g>
+                <text x="12" y="45" className="fill-[#0369A1] text-[8.5px] font-mono font-bold">
+                  W {roofEngineering ? `${roofEngineering.windZone}` : ''}
+                </text>
+
+                {/* Roof body */}
+                <polygon
+                  points={`${leftX},98 ${leftX},${lowY} ${rightX},${highY} ${rightX},98`}
+                  fill="url(#hatch)"
+                  fillOpacity="0.6"
+                  stroke="#334155"
+                  strokeWidth="1.4"
+                />
+                {/* Rafter beam + covering */}
+                <line x1={leftX - 14} y1={lowY + 3} x2={rightX + 14} y2={highY - 3} stroke="#92400E" strokeWidth="4" strokeLinecap="round" />
+                <line x1={leftX - 16} y1={lowY - 1} x2={rightX + 16} y2={highY - 6} stroke="#C2410C" strokeWidth="2" />
+                <rect x={leftX - 5} y={lowY - 3} width="9" height="8" fill="#B45309" stroke="#78350F" strokeWidth="1" />
+                <rect x={rightX - 4} y={highY - 3} width="9" height="8" fill="#B45309" stroke="#78350F" strokeWidth="1" />
+
+                {roofEngineering?.hasCollarTie && (
+                  <line x1="180" y1={Math.round((lowY + highY) / 2)} x2="180" y2="98" stroke="#92400E" strokeWidth="2.5" strokeDasharray="3 2" />
+                )}
+
+                <line x1={leftX} y1={lowY} x2={rightX} y2={lowY} stroke="#94A3B8" strokeWidth="1" strokeDasharray="3 2" />
+                <text x={leftX + 46} y={lowY - 6} className="fill-[#1D4ED8] text-[8.5px] font-mono font-bold">
+                  {roofEngineering ? `${roofEngineering.pitchDeg}°` : ''}
+                </text>
+                {roofEngineering && (
+                  <text x="348" y="22" textAnchor="end" fill={loadColor} className="text-[8.5px] font-mono font-bold">
+                    {roofEngineering.rafterLabel} · {roofEngineering.maxUtilizationPct}%
+                  </text>
+                )}
+                <text x="180" y="124" textAnchor="middle" className="fill-[#1D4ED8] text-[10px] font-mono font-medium">
+                  {primaryLabel} · {secondaryLabel}
+                </text>
+                {tertiaryLabel && (
+                  <text x="180" y="139" textAnchor="middle" className="fill-slate-600 text-[9px] font-mono">
+                    {tertiaryLabel}
+                  </text>
+                )}
+              </g>
+            );
+          })()}
 
           {mode === 'screed' && (
             <g>
