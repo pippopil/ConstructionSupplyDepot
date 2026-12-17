@@ -30,7 +30,9 @@ export const LifehacksView: React.FC = () => {
     const q = searchQuery.toLowerCase();
     return (
       item.title.toLowerCase().includes(q) ||
+      item.choiceQuestion.toLowerCase().includes(q) ||
       item.betterOption.toLowerCase().includes(q) ||
+      item.avoidOption.toLowerCase().includes(q) ||
       item.explanation.toLowerCase().includes(q) ||
       item.howToDoRight.toLowerCase().includes(q)
     );
@@ -41,6 +43,12 @@ export const LifehacksView: React.FC = () => {
     const q = question.trim();
     if (q.length < 4) {
       setAdviceError('Сформулируйте вопрос подробнее (минимум 4 символа).');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setAdviceError(
+        `Нет подключения к сети. Ниже в офлайн-базе уже собраны ${CONSTRUCTION_LIFEHACKS.length} проверенных сравнений.`
+      );
       return;
     }
     setAdviceError(null);
@@ -63,7 +71,10 @@ export const LifehacksView: React.FC = () => {
         sources: data.sources ?? [],
       });
     } catch (err) {
-      setAdviceError(err instanceof Error ? err.message : 'Ошибка запроса.');
+      const msg = err instanceof Error ? err.message : 'Ошибка запроса.';
+      setAdviceError(
+        `${msg} Проверьте также офлайн-карточки (${CONSTRUCTION_LIFEHACKS.length} шт.) ниже.`
+      );
     } finally {
       setIsLoadingAdvice(false);
     }
@@ -71,13 +82,21 @@ export const LifehacksView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight text-balance">
-          Лайфхаки и практика строительства
-        </h1>
-        <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-          Что лучше применять на практике, как избежать скрытого брака и какие решения служат десятилетиями.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight text-balance">
+            Лайфхаки и практика строительства
+          </h1>
+          <p className="text-sm text-slate-600 mt-1 max-w-2xl">
+            Что лучше применять на практике, как избежать скрытого брака и какие решения служат десятилетиями.
+          </p>
+        </div>
+        <span
+          data-testid="lifehacks-offline-count"
+          className="text-xs font-mono tabular-nums text-slate-500 shrink-0"
+        >
+          Офлайн-база: {CONSTRUCTION_LIFEHACKS.length} решений
+        </span>
       </div>
 
       {/* Live Advisor Bar */}
@@ -161,9 +180,13 @@ export const LifehacksView: React.FC = () => {
 
       {/* Filters & Search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Категории лайфхаков">
           {LIFEHACK_CATEGORIES.map((cat) => {
             const active = selectedCategory === cat;
+            const count =
+              cat === 'Все'
+                ? CONSTRUCTION_LIFEHACKS.length
+                : CONSTRUCTION_LIFEHACKS.filter((item) => item.category === cat).length;
             return (
               <button
                 key={cat}
@@ -175,7 +198,7 @@ export const LifehacksView: React.FC = () => {
                     : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                {cat}
+                {cat} ({count})
               </button>
             );
           })}
@@ -195,45 +218,63 @@ export const LifehacksView: React.FC = () => {
       </div>
 
       {/* Lifehack Comparison Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {filteredLifehacks.map((item) => (
-          <article key={item.id} className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col gap-4">
-            <div className="space-y-1">
-              <div className="text-xs text-slate-500">
-                <span>{item.category}</span>
-                <span aria-hidden="true"> · </span>
-                <span>{item.choiceQuestion}</span>
-              </div>
-              <h3 className="text-base font-bold text-slate-900">{item.title}</h3>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="rounded-md bg-emerald-50/60 border border-emerald-200 p-3 space-y-1">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                  Лучше применять
+      {filteredLifehacks.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-lg p-8 text-center space-y-2">
+          <p className="text-sm text-slate-600">
+            По запросу «{searchQuery}» ничего не найдено в выбранной категории.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedCategory('Все');
+              setSearchQuery('');
+            }}
+            className="text-xs font-semibold text-[#C2410C] hover:underline"
+          >
+            Показать все {CONSTRUCTION_LIFEHACKS.length} решений
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {filteredLifehacks.map((item) => (
+            <article key={item.id} className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col gap-4">
+              <div className="space-y-1">
+                <div className="text-xs text-slate-500">
+                  <span>{item.category}</span>
+                  <span aria-hidden="true"> · </span>
+                  <span>{item.choiceQuestion}</span>
                 </div>
-                <p className="text-xs text-emerald-950 leading-relaxed">{item.betterOption}</p>
+                <h3 className="text-base font-bold text-slate-900">{item.title}</h3>
               </div>
-              <div className="rounded-md bg-rose-50/60 border border-rose-200 p-3 space-y-1">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
-                  <XCircle className="w-3.5 h-3.5 text-rose-700 shrink-0" />
-                  Ошибки и риски
-                </div>
-                <p className="text-xs text-rose-950 leading-relaxed">{item.avoidOption}</p>
-              </div>
-            </div>
 
-            <div className="text-sm text-slate-700 leading-relaxed space-y-2">
-              <p>{item.explanation}</p>
-              <div className="pt-2 border-t border-slate-100 text-xs text-slate-800">
-                <span className="font-semibold text-slate-900">Как сделать правильно: </span>
-                {item.howToDoRight}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-md bg-emerald-50/60 border border-emerald-200 p-3 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    Лучше применять
+                  </div>
+                  <p className="text-xs text-emerald-950 leading-relaxed">{item.betterOption}</p>
+                </div>
+                <div className="rounded-md bg-rose-50/60 border border-rose-200 p-3 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
+                    <XCircle className="w-3.5 h-3.5 text-rose-700 shrink-0" />
+                    Ошибки и риски
+                  </div>
+                  <p className="text-xs text-rose-950 leading-relaxed">{item.avoidOption}</p>
+                </div>
               </div>
-            </div>
-          </article>
-        ))}
-      </div>
+
+              <div className="text-sm text-slate-700 leading-relaxed space-y-2">
+                <p>{item.explanation}</p>
+                <div className="pt-2 border-t border-slate-100 text-xs text-slate-800">
+                  <span className="font-semibold text-slate-900">Как сделать правильно: </span>
+                  {item.howToDoRight}
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

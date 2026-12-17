@@ -491,17 +491,19 @@ async function createServer() {
 }`;
 
       const { result: response } = await executeWithRetryAndFallback({
-        primaryModel: 'gemini-4-hydrogen',
-        fallbackModel: 'gemini-3.5-flash-lite',
-        maxPrimaryAttempts: 1,
-        maxFallbackAttempts: 2,
-        baseDelayMs: 900,
-        timeoutMs: 25_000,
-        run: (model) =>
+        primaryModel: 'gemini-3.5-flash-lite',
+        fallbackModel: 'gemini-4-hydrogen',
+        maxPrimaryAttempts: 2,
+        maxFallbackAttempts: 1,
+        baseDelayMs: 600,
+        primaryTimeoutMs: 22_000,
+        fallbackTimeoutMs: 25_000,
+        run: (model, _attempt, signal) =>
           ai.models.generateContent({
             model,
             contents: prompt,
             config: {
+              abortSignal: signal,
               tools: [{ googleSearch: {} }],
               thinkingConfig: {
                 thinkingLevel: model === 'gemini-3.5-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
@@ -588,17 +590,19 @@ async function createServer() {
 }`;
 
       const { result: response } = await executeWithRetryAndFallback({
-        primaryModel: 'gemini-4-hydrogen',
-        fallbackModel: 'gemini-3.5-flash-lite',
-        maxPrimaryAttempts: 1,
-        maxFallbackAttempts: 2,
-        baseDelayMs: 900,
-        timeoutMs: 25_000,
-        run: (model) =>
+        primaryModel: 'gemini-3.5-flash-lite',
+        fallbackModel: 'gemini-4-hydrogen',
+        maxPrimaryAttempts: 2,
+        maxFallbackAttempts: 1,
+        baseDelayMs: 600,
+        primaryTimeoutMs: 22_000,
+        fallbackTimeoutMs: 25_000,
+        run: (model, _attempt, signal) =>
           ai.models.generateContent({
             model,
             contents: prompt,
             config: {
+              abortSignal: signal,
               tools: [{ googleSearch: {} }],
               thinkingConfig: {
                 thinkingLevel: model === 'gemini-3.5-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
@@ -684,17 +688,19 @@ async function createServer() {
 }`;
 
       const { result: response } = await executeWithRetryAndFallback({
-        primaryModel: 'gemini-4-hydrogen',
-        fallbackModel: 'gemini-3.5-flash-lite',
-        maxPrimaryAttempts: 1,
-        maxFallbackAttempts: 2,
-        baseDelayMs: 900,
-        timeoutMs: 25_000,
-        run: (model) =>
+        primaryModel: 'gemini-3.5-flash-lite',
+        fallbackModel: 'gemini-4-hydrogen',
+        maxPrimaryAttempts: 2,
+        maxFallbackAttempts: 1,
+        baseDelayMs: 600,
+        primaryTimeoutMs: 22_000,
+        fallbackTimeoutMs: 25_000,
+        run: (model, _attempt, signal) =>
           ai.models.generateContent({
             model,
             contents: prompt,
             config: {
+              abortSignal: signal,
               tools: [{ googleSearch: {} }],
               thinkingConfig: {
                 thinkingLevel: model === 'gemini-3.5-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
@@ -912,28 +918,32 @@ async function createServer() {
       inputBlocks.push({ type: 'text', text: promptLines.join('\n\n') });
 
       const { result: interaction, modelUsed } = await executeWithRetryAndFallback({
-        primaryModel: 'gemini-4-hydrogen',
-        fallbackModel: 'gemini-3.5-flash-lite',
-        maxPrimaryAttempts: 1,
-        maxFallbackAttempts: 2,
-        baseDelayMs: 900,
-        timeoutMs: 25_000,
-        run: (model) =>
-          ai.interactions.create({
-            model,
-            store: false,
-            system_instruction:
-              'Ты главный инженер-строитель и сметчик ИЖС. Для Г-образных, П-образных и сложных планов всегда разбивай контур на прямоугольные зоны без захвата пустого пространства. Отвечай максимально сжато, технически точно и на русском языке.',
-            generation_config: {
-              thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+        primaryModel: 'gemini-3.5-flash-lite',
+        fallbackModel: 'gemini-4-hydrogen',
+        maxPrimaryAttempts: 2,
+        maxFallbackAttempts: 1,
+        baseDelayMs: 600,
+        primaryTimeoutMs: 38_000,
+        fallbackTimeoutMs: 25_000,
+        run: (model, _attempt, signal) =>
+          ai.interactions.create(
+            {
+              model,
+              store: false,
+              system_instruction:
+                'Ты главный инженер-строитель и сметчик ИЖС. Для Г-образных, П-образных и сложных планов всегда разбивай контур на прямоугольные зоны без захвата пустого пространства. Отвечай максимально сжато, технически точно и на русском языке.',
+              generation_config: {
+                thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+              },
+              input: inputBlocks,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: PROJECT_ANALYSIS_SCHEMA,
+              },
             },
-            input: inputBlocks,
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: PROJECT_ANALYSIS_SCHEMA,
-            },
-          }),
+            { signal }
+          ),
       });
 
       const rawOutputText = interaction.output_text ?? '';

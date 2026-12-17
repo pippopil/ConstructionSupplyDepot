@@ -139,3 +139,31 @@ test('executeWithRetryAndFallback retries transient errors and falls back to lit
   assert.deepEqual(nonTransientCalls, ['gemini-4-hydrogen:1']);
 });
 
+test('executeWithRetryAndFallback aborts hung primary signal on timeout and falls back cleanly', async () => {
+  const abortedSignals: boolean[] = [];
+  const res = await executeWithRetryAndFallback({
+    primaryModel: 'gemini-3.5-flash-lite',
+    fallbackModel: 'gemini-4-hydrogen',
+    maxPrimaryAttempts: 1,
+    maxFallbackAttempts: 1,
+    primaryTimeoutMs: 20,
+    fallbackTimeoutMs: 500,
+    baseDelayMs: 0,
+    sleep: async () => {},
+    run: (model, _attempt, signal) => {
+      if (model === 'gemini-3.5-flash-lite') {
+        return new Promise<string>((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            abortedSignals.push(signal.aborted);
+            reject(new Error('AI_TIMEOUT'));
+          });
+        });
+      }
+      return Promise.resolve('ok-fallback');
+    },
+  });
+  assert.equal(res.result, 'ok-fallback');
+  assert.equal(res.modelUsed, 'gemini-4-hydrogen');
+  assert.deepEqual(abortedSignals, [true]);
+});
+

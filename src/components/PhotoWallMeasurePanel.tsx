@@ -21,6 +21,7 @@ import {
   detectReferenceMarkerQuad,
   measureQuadLinear,
   measureQuadMetrics,
+  measureRectifiedWallWithMarker,
   type Point2D,
 } from '../utils/photoMeasureCv';
 import type { CalculatorTabId } from './BlueprintDiagram';
@@ -271,7 +272,7 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
   onApplyDimensions,
 }) => {
   const [photo, setPhoto] = useState<LoadedPhotoInfo | null>(null);
-  const [calibrationMode, setCalibrationMode] = useState<'perspective' | 'linear'>('perspective');
+  const [calibrationMode, setCalibrationMode] = useState<'rectified_wall' | 'perspective' | 'linear'>('rectified_wall');
   const [markerPresetId, setMarkerPresetId] = useState<string>('a4_portrait');
   const [customWidthMm, setCustomWidthMm] = useState<number>(300);
   const [customHeightMm, setCustomHeightMm] = useState<number>(200);
@@ -325,32 +326,92 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
       });
 
       if (detected) {
+        const c = detected.cornersNorm;
+        const wPx = (Math.hypot((c[1].x - c[0].x) * targetPhoto.width, (c[1].y - c[0].y) * targetPhoto.height) +
+          Math.hypot((c[2].x - c[3].x) * targetPhoto.width, (c[2].y - c[3].y) * targetPhoto.height)) / 2;
+        const hPx = (Math.hypot((c[3].x - c[0].x) * targetPhoto.width, (c[3].y - c[0].y) * targetPhoto.height) +
+          Math.hypot((c[2].x - c[1].x) * targetPhoto.width, (c[2].y - c[1].y) * targetPhoto.height)) / 2;
+        const pxRatio = wPx / Math.max(1, hPx);
+
+        let orientationNote = '';
+        if (markerPresetId === 'a4_portrait' && pxRatio > 1.2) {
+          setMarkerPresetId('a4_landscape');
+          orientationNote = ' (формат А4 автоматически переключён на горизонтальный 297×210 мм)';
+        } else if (markerPresetId === 'a4_landscape' && pxRatio < 0.83) {
+          setMarkerPresetId('a4_portrait');
+          orientationNote = ' (формат А4 автоматически переключён на вертикальный 210×297 мм)';
+        }
+
         setMarkerQuad(detected.cornersNorm);
-        setCalibrationMode('perspective');
         setCvStatus({
           found: true,
           confidence: detected.confidence,
           message:
-            detected.method === 'seed'
-              ? `Маркер захвачен по точке (${Math.round(detected.confidence * 100)}%) — подправьте углы при необходимости.`
-              : `Эталон распознан автоматически (уверенность ${Math.round(detected.confidence * 100)}%).`,
+            (detected.method === 'seed'
+              ? `Маркер захвачен по точке (${Math.round(detected.confidence * 100)}%) — проверьте 4 оранжевых угла.`
+              : `Эталон распознан автоматически (уверенность ${Math.round(detected.confidence * 100)}%).`) + orientationNote,
         });
       } else {
         setCvStatus({
           found: false,
           confidence: 0,
           message:
-            'Автопоиск не нашёл контрастный прямоугольник: нажмите «Указать маркер на фото» или перетяните 4 оранжевых угла вручную.',
+            'Автопоиск не нашёл контрастный маркер: нажмите «Указать маркер кликом» и кликните прямо по листу или перетяните 4 оранжевых угла вручную.',
         });
       }
       setInteractionTool('edit');
     },
-    [markerWidthMm, markerHeightMm]
+    [markerWidthMm, markerHeightMm, markerPresetId]
   );
 
-  const handleFileUpload = (file: File | undefined) => {
+  const handleFileUpload = async (file: File | undefined) => {
     if (!file) return;
     setLoadError(null);
+
+    const finalizeBitmap = (
+      source: CanvasImageSource,
+      srcWidth: number,
+      srcHeight: number
+    ) => {
+      const maxDim = 1920;
+      const scale = Math.min(1, maxDim / Math.max(srcWidth, srcHeight));
+      const cw = Math.max(32, Math.round(srcWidth * scale));
+      const ch = Math.max(32, Math.round(srcHeight * scale));
+      const off = document.createElement('canvas');
+      off.width = cw;
+      off.height = ch;
+      const ctx = off.getContext('2d');
+      if (!ctx) {
+        setLoadError('Недостаточно памяти для обработки изображения.');
+        return;
+      }
+      ctx.drawImage(source, 0, 0, cw, ch);
+      const rgba = ctx.getImageData(0, 0, cw, ch).data;
+      const nextPhoto: LoadedPhotoInfo = {
+        dataUrl: off.toDataURL('image/jpeg', 0.92),
+        width: cw,
+        height: ch,
+        rgba,
+        fileName: file.name,
+      };
+      setPhoto(nextPhoto);
+      setWallQuad(DEFAULT_WALL_QUAD);
+      setOpenings([]);
+      setLinearPair(DEFAULT_LINEAR_PAIR);
+      runCvDetection(nextPhoto);
+    };
+
+    try {
+      if (typeof createImageBitmap === 'function') {
+        const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        finalizeBitmap(bitmap, bitmap.width, bitmap.height);
+        bitmap.close?.();
+        return;
+      }
+    } catch {
+      // Fallback to FileReader + HTMLImageElement below
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       const rawUrl = typeof reader.result === 'string' ? reader.result : '';
@@ -359,34 +420,7 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
         return;
       }
       const img = new Image();
-      img.onload = () => {
-        const maxDim = 960;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const cw = Math.max(32, Math.round(img.width * scale));
-        const ch = Math.max(32, Math.round(img.height * scale));
-        const off = document.createElement('canvas');
-        off.width = cw;
-        off.height = ch;
-        const ctx = off.getContext('2d');
-        if (!ctx) {
-          setLoadError('Недостаточно памяти для обработки изображения.');
-          return;
-        }
-        ctx.drawImage(img, 0, 0, cw, ch);
-        const rgba = ctx.getImageData(0, 0, cw, ch).data;
-        const nextPhoto: LoadedPhotoInfo = {
-          dataUrl: off.toDataURL('image/jpeg', 0.9),
-          width: cw,
-          height: ch,
-          rgba,
-          fileName: file.name,
-        };
-        setPhoto(nextPhoto);
-        setWallQuad(DEFAULT_WALL_QUAD);
-        setOpenings([]);
-        setLinearPair(DEFAULT_LINEAR_PAIR);
-        runCvDetection(nextPhoto);
-      };
+      img.onload = () => finalizeBitmap(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
       img.onerror = () => {
         setLoadError('Файл не является поддерживаемым изображением (JPG, PNG, WEBP).');
       };
@@ -416,13 +450,12 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
         quad: demo.windowTrueNorm,
       },
     ]);
-    // Run real CV detector on the rendered canvas pixels!
     const detected = detectReferenceMarkerQuad(demo.rgba, demo.width, demo.height, {
       markerAspect: 210 / 297,
     });
     if (detected) {
       setMarkerQuad(detected.cornersNorm);
-      setCalibrationMode('perspective');
+      setCalibrationMode('rectified_wall');
       setCvStatus({
         found: true,
         confidence: detected.confidence,
@@ -438,6 +471,34 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
     }
     setInteractionTool('edit');
   };
+
+  const handleSwapMarkerOrientation = () => {
+    if (markerPresetId === 'a4_portrait') {
+      setMarkerPresetId('a4_landscape');
+    } else if (markerPresetId === 'a4_landscape') {
+      setMarkerPresetId('a4_portrait');
+    } else if (markerPresetId === 'custom') {
+      const w = customWidthMm;
+      setCustomWidthMm(customHeightMm);
+      setCustomHeightMm(w);
+    } else {
+      setCustomWidthMm(markerHeightMm);
+      setCustomHeightMm(markerWidthMm);
+      setMarkerPresetId('custom');
+    }
+  };
+
+  const rectifiedResult = useMemo(() => {
+    if (!photo || calibrationMode !== 'rectified_wall') return null;
+    return measureRectifiedWallWithMarker(
+      wallQuad,
+      markerQuad,
+      markerWidthMm,
+      markerHeightMm,
+      photo.width,
+      photo.height
+    );
+  }, [photo, calibrationMode, wallQuad, markerQuad, markerWidthMm, markerHeightMm]);
 
   // Quality assessment & live metric computation
   const qualityReport = useMemo(() => {
@@ -456,6 +517,7 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
           level: 'poor' as const,
           skewPercent: 0,
           minMarkerEdgePx: 0,
+          orientationSwapSuggested: false,
           message: 'Разведите 2 точки эталонного отрезка на достаточное расстояние.',
         };
       }
@@ -464,7 +526,59 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
         level: 'good' as const,
         skewPercent: 0,
         minMarkerEdgePx: 100,
+        orientationSwapSuggested: false,
         message: 'Прямая 2-точечная калибровка активна (подходит при съёмке строго фронтально стене).',
+      };
+    }
+
+    if (calibrationMode === 'rectified_wall') {
+      if (!rectifiedResult) {
+        return {
+          valid: false,
+          level: 'poor' as const,
+          skewPercent: 100,
+          minMarkerEdgePx: 0,
+          orientationSwapSuggested: false,
+          message: 'Проверьте, что 4 синих угла стены и 4 оранжевых угла маркера не перекручены.',
+        };
+      }
+      if (rectifiedResult.orientationSwapSuggested) {
+        return {
+          valid: true,
+          level: 'caution' as const,
+          skewPercent: rectifiedResult.wallSkewPercent,
+          minMarkerEdgePx: Math.round(rectifiedResult.minMarkerEdgePx),
+          orientationSwapSuggested: true,
+          message: 'Ориентация эталона (ширина/высота) отличается от формата на фото — нажмите «Поменять Ш ↔ В».',
+        };
+      }
+      if (rectifiedResult.minMarkerEdgePx < 16) {
+        return {
+          valid: true,
+          level: 'poor' as const,
+          skewPercent: rectifiedResult.wallSkewPercent,
+          minMarkerEdgePx: Math.round(rectifiedResult.minMarkerEdgePx),
+          orientationSwapSuggested: false,
+          message: `Маркер слишком мелкий в кадре (${Math.round(rectifiedResult.minMarkerEdgePx)} px) — подойдите ближе или возьмите А3.`,
+        };
+      }
+      if (rectifiedResult.markerShearPercent >= 26) {
+        return {
+          valid: true,
+          level: 'caution' as const,
+          skewPercent: rectifiedResult.wallSkewPercent,
+          minMarkerEdgePx: Math.round(rectifiedResult.minMarkerEdgePx),
+          orientationSwapSuggested: false,
+          message: 'Сильный перекос маркера относительно контура стены: проверьте, что все 4 синих угла стоят по углам стены, или перейдите в «По маркеру».',
+        };
+      }
+      return {
+        valid: true,
+        level: 'good' as const,
+        skewPercent: rectifiedResult.wallSkewPercent,
+        minMarkerEdgePx: Math.round(rectifiedResult.minMarkerEdgePx),
+        orientationSwapSuggested: false,
+        message: `Точная калибровка по плоскости стены (маркер ${Math.round(rectifiedResult.minMarkerEdgePx)} px, перспектива стены ${rectifiedResult.wallSkewPercent}%).`,
       };
     }
 
@@ -475,7 +589,7 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
       photo.width,
       photo.height
     );
-  }, [photo, calibrationMode, linearPair, linearKnownMm, markerQuad, markerWidthMm, markerHeightMm]);
+  }, [photo, calibrationMode, linearPair, linearKnownMm, rectifiedResult, markerQuad, markerWidthMm, markerHeightMm]);
 
   const measurement = useMemo(() => {
     if (!photo) return null;
@@ -500,6 +614,26 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
       const netAreaM2 = Math.max(0, Math.round((wallRes.areaM2 - totalOpeningsM2) * 100) / 100);
       return {
         wall: wallRes,
+        openingAreas,
+        totalOpeningsM2,
+        netAreaM2,
+      };
+    }
+
+    if (calibrationMode === 'rectified_wall') {
+      if (!rectifiedResult) return null;
+      const openingAreas = openings.map((op) => {
+        const m = measureQuadMetrics(rectifiedResult.homography, op.quad, photo.width, photo.height);
+        return {
+          id: op.id,
+          label: op.label,
+          areaM2: m ? m.areaM2 : 0,
+        };
+      });
+      const totalOpeningsM2 = Math.round(openingAreas.reduce((s, o) => s + o.areaM2, 0) * 100) / 100;
+      const netAreaM2 = Math.max(0, Math.round((rectifiedResult.wall.areaM2 - totalOpeningsM2) * 100) / 100);
+      return {
+        wall: rectifiedResult.wall,
         openingAreas,
         totalOpeningsM2,
         netAreaM2,
@@ -535,9 +669,9 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
       totalOpeningsM2,
       netAreaM2,
     };
-  }, [photo, calibrationMode, linearPair, linearKnownMm, markerQuad, markerWidthMm, markerHeightMm, wallQuad, openings]);
+  }, [photo, calibrationMode, rectifiedResult, linearPair, linearKnownMm, markerQuad, markerWidthMm, markerHeightMm, wallQuad, openings]);
 
-  // Update 2.5x zoom loupe canvas whenever activeLoupePt moves
+  // Update precision zoom loupe canvas whenever activeLoupePt moves
   useEffect(() => {
     const loupe = loupeCanvasRef.current;
     const img = photoImageRef.current;
@@ -546,7 +680,7 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
     if (!ctx) return;
 
     const size = 112;
-    const srcHalf = 22; // 44 px window zoomed to 112 px (~2.5x)
+    const srcHalf = 18; // ~3.1x crisp zoom on up to 1920 px image
     const cx = activeLoupePt.x * img.naturalWidth;
     const cy = activeLoupePt.y * img.naturalHeight;
 
@@ -565,7 +699,6 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
       size
     );
 
-    // Precision crosshair
     ctx.strokeStyle = 'rgba(255,255,255,0.85)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -780,38 +913,58 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
             <span className="block text-xs font-medium text-slate-700 mb-1.5">
               Режим калибровки масштаба
             </span>
-            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg">
+            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setCalibrationMode('rectified_wall')}
+                className={`py-1.5 px-2 text-[11px] font-semibold rounded-md transition-colors leading-tight ${
+                  calibrationMode === 'rectified_wall'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Стена + эталон (точнее)
+              </button>
               <button
                 type="button"
                 onClick={() => setCalibrationMode('perspective')}
-                className={`py-1.5 px-2.5 text-xs font-semibold rounded-md transition-colors ${
+                className={`py-1.5 px-2 text-[11px] font-semibold rounded-md transition-colors leading-tight ${
                   calibrationMode === 'perspective'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Перспектива (4 угла маркера)
+                По маркеру (4 угла)
               </button>
               <button
                 type="button"
                 onClick={() => setCalibrationMode('linear')}
-                className={`py-1.5 px-2.5 text-xs font-semibold rounded-md transition-colors ${
+                className={`py-1.5 px-2 text-[11px] font-semibold rounded-md transition-colors leading-tight ${
                   calibrationMode === 'linear'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Прямой кадр (2 точки)
+                Прямой кадр (2 т.)
               </button>
             </div>
           </div>
 
-          {calibrationMode === 'perspective' ? (
+          {calibrationMode !== 'linear' ? (
             <div className="space-y-2.5">
               <div>
-                <label htmlFor="cv-marker-preset" className="block text-xs font-medium text-slate-700 mb-1">
-                  Эталонный маркер в кадре
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label htmlFor="cv-marker-preset" className="block text-xs font-medium text-slate-700">
+                    Эталонный маркер в кадре
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleSwapMarkerOrientation}
+                    className="text-[11px] font-semibold text-[#C2410C] hover:underline"
+                  >
+                    Поменять Ш ↔ В
+                  </button>
+                </div>
                 <select
                   id="cv-marker-preset"
                   value={markerPresetId}
@@ -824,7 +977,11 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
                     </option>
                   ))}
                 </select>
-                <p className="text-[11px] text-slate-500 mt-1">{activePreset.hint}</p>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {calibrationMode === 'rectified_wall'
+                    ? 'Перетяните 4 синих угла строго на 4 угла прямоугольной стены, а 4 оранжевых — на углы эталона.'
+                    : activePreset.hint}
+                </p>
               </div>
 
               {markerPresetId === 'custom' && (
@@ -885,7 +1042,7 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
           {photo && (
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
               <div className="flex flex-wrap gap-2">
-                {calibrationMode === 'perspective' && (
+                {calibrationMode !== 'linear' && (
                   <>
                     <button
                       type="button"
@@ -963,7 +1120,7 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
 
               {qualityReport && (
                 <div
-                  className={`text-[11px] rounded-md px-2.5 py-1.5 flex items-start gap-2 ${
+                  className={`text-[11px] rounded-md px-2.5 py-1.5 flex items-start justify-between gap-2 ${
                     qualityReport.level === 'good'
                       ? 'bg-slate-100 text-slate-700'
                       : qualityReport.level === 'caution'
@@ -971,14 +1128,25 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
                         : 'bg-rose-50 text-rose-800 border border-rose-200'
                   }`}
                 >
-                  <span className="font-mono font-semibold shrink-0">
-                    {qualityReport.level === 'good'
-                      ? 'OK'
-                      : qualityReport.level === 'caution'
-                        ? 'НАКЛОН'
-                        : 'ПРОВЕРЬТЕ'}
-                  </span>
-                  <span>{qualityReport.message}</span>
+                  <div className="flex items-start gap-2">
+                    <span className="font-mono font-semibold shrink-0">
+                      {qualityReport.level === 'good'
+                        ? 'OK'
+                        : qualityReport.level === 'caution'
+                          ? 'ПРОВЕРЬТЕ'
+                          : 'ОШИБКА'}
+                    </span>
+                    <span>{qualityReport.message}</span>
+                  </div>
+                  {qualityReport.orientationSwapSuggested && (
+                    <button
+                      type="button"
+                      onClick={handleSwapMarkerOrientation}
+                      className="shrink-0 px-2 py-0.5 rounded bg-amber-900 text-white text-[10px] font-semibold hover:bg-amber-800"
+                    >
+                      Ш ↔ В
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1228,7 +1396,7 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
                   })}
 
                   {/* 3. Marker Quad OR Linear 2-point Segment (#C2410C) */}
-                  {calibrationMode === 'perspective' ? (
+                  {calibrationMode !== 'linear' ? (
                     <g>
                       <polygon
                         points={toPolyStr(markerQuad)}
@@ -1318,11 +1486,22 @@ export const PhotoWallMeasurePanel: React.FC<PhotoWallMeasurePanelProps> = ({
                         strokeWidth={2.5}
                         className="pointer-events-none"
                       />
+                      <text
+                        x={pt.x * 1000}
+                        y={pt.y * svgViewH + 3.5}
+                        textAnchor="middle"
+                        fill="#FFFFFF"
+                        fontSize="9"
+                        fontWeight="700"
+                        className="pointer-events-none select-none"
+                      >
+                        {idx + 1}
+                      </text>
                     </g>
                   ))}
                 </svg>
 
-                {/* 2.5x Precision Zoom Loupe while dragging any vertex */}
+                {/* 3x Precision Zoom Loupe while dragging any vertex */}
                 {activeLoupePt && (
                   <div
                     className={`pointer-events-none absolute top-3 ${

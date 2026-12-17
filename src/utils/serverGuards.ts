@@ -204,7 +204,12 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
   };
 }
 
-export async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label = 'AI_TIMEOUT'): Promise<T> {
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label = 'AI_TIMEOUT',
+  controller?: AbortController
+): Promise<T> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     return promise;
   }
@@ -213,7 +218,17 @@ export async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, lab
     return await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(label)), timeoutMs);
+        timer = setTimeout(() => {
+          const timeoutErr = new Error(label);
+          if (controller && !controller.signal.aborted) {
+            try {
+              controller.abort(timeoutErr);
+            } catch {
+              // Ignore abort errors in older runtimes
+            }
+          }
+          reject(timeoutErr);
+        }, timeoutMs);
       }),
     ]);
   } finally {
@@ -230,24 +245,38 @@ export async function executeWithRetryAndFallback<T>(options: {
   maxFallbackAttempts?: number;
   baseDelayMs?: number;
   timeoutMs?: number;
-  run: (model: string, attempt: number) => Promise<T>;
+  primaryTimeoutMs?: number;
+  fallbackTimeoutMs?: number;
+  run: (model: string, attempt: number, signal: AbortSignal) => Promise<T>;
   sleep?: (ms: number) => Promise<void>;
 }): Promise<{ result: T; modelUsed: string; attempts: number }> {
   const maxPrimaryAttempts = Math.max(1, options.maxPrimaryAttempts ?? 2);
   const maxFallbackAttempts = Math.max(1, options.maxFallbackAttempts ?? 2);
   const baseDelayMs = Math.max(0, options.baseDelayMs ?? 1200);
-  const timeoutMs = options.timeoutMs ?? 50_000;
+  const defaultTimeoutMs = options.timeoutMs ?? 50_000;
+  const primaryTimeoutMs = options.primaryTimeoutMs ?? defaultTimeoutMs;
+  const fallbackTimeoutMs = options.fallbackTimeoutMs ?? defaultTimeoutMs;
   const sleep =
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
   let totalAttempts = 0;
   let lastErr: unknown;
 
-  const tryModel = async (model: string, maxAttempts: number): Promise<T | undefined> => {
+  const tryModel = async (
+    model: string,
+    maxAttempts: number,
+    attemptTimeoutMs: number
+  ): Promise<T | undefined> => {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       totalAttempts += 1;
+      const controller = new AbortController();
       try {
-        return await withTimeout(options.run(model, attempt), timeoutMs);
+        return await withTimeout(
+          options.run(model, attempt, controller.signal),
+          attemptTimeoutMs,
+          'AI_TIMEOUT',
+          controller
+        );
       } catch (err) {
         lastErr = err;
         const classified = classifyGeminiError(err);
@@ -263,13 +292,13 @@ export async function executeWithRetryAndFallback<T>(options: {
     return undefined;
   };
 
-  const primaryRes = await tryModel(options.primaryModel, maxPrimaryAttempts);
+  const primaryRes = await tryModel(options.primaryModel, maxPrimaryAttempts, primaryTimeoutMs);
   if (primaryRes !== undefined) {
     return { result: primaryRes, modelUsed: options.primaryModel, attempts: totalAttempts };
   }
 
   if (options.fallbackModel && options.fallbackModel !== options.primaryModel) {
-    const fallbackRes = await tryModel(options.fallbackModel, maxFallbackAttempts);
+    const fallbackRes = await tryModel(options.fallbackModel, maxFallbackAttempts, fallbackTimeoutMs);
     if (fallbackRes !== undefined) {
       return { result: fallbackRes, modelUsed: options.fallbackModel, attempts: totalAttempts };
     }

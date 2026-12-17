@@ -5,24 +5,28 @@ import { LifehacksView } from './components/LifehacksView';
 import { MaterialsReferenceView } from './components/MaterialsReferenceView';
 import { SitesView } from './components/SitesView';
 import { HouseProjectView } from './components/HouseProjectView';
+import { NotesView } from './components/NotesView';
 import { EstimateDrawer } from './components/EstimateDrawer';
 import { EstimatePrintSheet } from './components/EstimatePrintSheet';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { CalculatorTabId } from './components/BlueprintDiagram';
 import type { ConstructionSite, SavedEstimateBlock } from './types/estimate';
+import type { FieldNote } from './types/notes';
 import type { ConstructionGuide } from './data/guidesData';
 import type { AnalyzedHouseProject, HouseProjectParams } from './utils/houseProjectPricing';
 import { buildWorkspaceBackupJson, parseWorkspaceBackupJson } from './utils/backupExport';
 import { downloadTextFile } from './utils/estimateExport';
+import { DEFAULT_FIELD_NOTES, sanitizeNotesList } from './utils/notesStorage';
 
-type MainSection = 'calculator' | 'house' | 'guides' | 'lifehacks' | 'reference' | 'sites';
+type MainSection = 'calculator' | 'house' | 'guides' | 'lifehacks' | 'reference' | 'sites' | 'notes';
 
 const ESTIMATE_STORAGE_KEY = 'stroybaza_estimate_v1';
 const SAVED_GUIDES_STORAGE_KEY = 'stroybaza_saved_guides_v1';
 const COMPLETED_STEPS_STORAGE_KEY = 'stroybaza_completed_steps_v1';
 const SITES_STORAGE_KEY = 'stroybaza_sites_v1';
 const HOUSE_PROJECT_STORAGE_KEY = 'stroybaza_house_project_v1';
+const NOTES_STORAGE_KEY = 'stroybaza_notes_v1';
 
 const DEFAULT_HOUSE_PARAMS: HouseProjectParams = {
   projectName: 'Жилой дом 10×12 м',
@@ -84,6 +88,7 @@ const NAV_ITEMS: Array<{ id: MainSection; label: string }> = [
   { id: 'lifehacks', label: 'Лайфхаки' },
   { id: 'reference', label: 'Справочник' },
   { id: 'sites', label: 'Объекты' },
+  { id: 'notes', label: 'Заметки' },
 ];
 
 export default function App() {
@@ -124,6 +129,18 @@ export default function App() {
       return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
     } catch {
       return {};
+    }
+  });
+
+  const [notes, setNotes] = useState<FieldNote[]>(() => {
+    try {
+      const raw = localStorage.getItem(NOTES_STORAGE_KEY);
+      if (raw !== null) {
+        return sanitizeNotesList(JSON.parse(raw));
+      }
+      return DEFAULT_FIELD_NOTES;
+    } catch {
+      return DEFAULT_FIELD_NOTES;
     }
   });
 
@@ -208,6 +225,14 @@ export default function App() {
   }, [houseState]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [notes]);
+
+  useEffect(() => {
     const handleStorageSync = (e: StorageEvent) => {
       if (!e.key || e.newValue === null) return;
       try {
@@ -219,6 +244,8 @@ export default function App() {
           setSavedGuides(JSON.parse(e.newValue) as ConstructionGuide[]);
         } else if (e.key === COMPLETED_STEPS_STORAGE_KEY) {
           setCompletedSteps(JSON.parse(e.newValue) as Record<string, boolean>);
+        } else if (e.key === NOTES_STORAGE_KEY) {
+          setNotes(sanitizeNotesList(JSON.parse(e.newValue)));
         } else if (e.key === HOUSE_PROJECT_STORAGE_KEY) {
           const parsed = JSON.parse(e.newValue) as {
             params?: HouseProjectParams;
@@ -248,6 +275,7 @@ export default function App() {
       savedGuides,
       completedSteps,
       houseState,
+      notes,
     });
     const dateStamp = new Date().toISOString().slice(0, 10);
     downloadTextFile(`stroybaza-backup-${dateStamp}.json`, json, 'application/json;charset=utf-8');
@@ -266,6 +294,9 @@ export default function App() {
       completedStepMap: result.data.houseState.completedStepMap,
       actualStepCosts: result.data.houseState.actualStepCosts ?? {},
     });
+    if (result.data.notes !== undefined) {
+      setNotes(result.data.notes);
+    }
     return { ok: true };
   };
 
@@ -310,6 +341,22 @@ export default function App() {
 
   const handleDeleteSite = (id: string) => {
     setSites((prev) => prev.filter((site) => site.id !== id));
+  };
+
+  const handleAddNote = (note: FieldNote) => {
+    setNotes((prev) => [note, ...prev]);
+  };
+
+  const handleUpdateNote = (id: string, patch: Partial<Omit<FieldNote, 'id' | 'createdAt'>>) => {
+    setNotes((prev) =>
+      prev.map((note) =>
+        note.id === id ? { ...note, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() } : note
+      )
+    );
+  };
+
+  const handleDeleteNote = (id: string) => {
+    setNotes((prev) => prev.filter((note) => note.id !== id));
   };
 
   const handleAttachActiveEstimateToSite = (siteId: string) => {
@@ -400,8 +447,8 @@ export default function App() {
               <span>СтройБаза</span>
             </a>
 
-            {/* Zone 2: 5 clean single-line navigation links */}
-            <nav aria-label="Основные разделы" className="hidden md:flex items-center gap-6">
+            {/* Zone 2: clean single-line navigation links */}
+            <nav aria-label="Основные разделы" className="hidden md:flex items-center gap-5">
               {NAV_ITEMS.map((item) => {
                 const active = section === item.id;
                 return (
@@ -434,10 +481,10 @@ export default function App() {
             </div>
           </div>
 
-          {/* Mobile navigation grid (3x2 layout fits 390px cleanly without clipping) */}
+          {/* Mobile navigation flex grid (wraps cleanly across 390px without clipping or orphan cells) */}
           <nav
             aria-label="Мобильная навигация"
-            className="md:hidden border-t border-slate-100 px-2 py-1.5 grid grid-cols-3 gap-1"
+            className="md:hidden border-t border-slate-100 px-2 py-1.5 flex flex-wrap gap-1"
           >
             {NAV_ITEMS.map((item) => {
               const active = section === item.id;
@@ -446,7 +493,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setSection(item.id)}
-                  className={`px-2 py-1.5 rounded-md text-[11px] font-medium text-center whitespace-nowrap transition-colors ${
+                  className={`flex-1 min-w-[23%] px-2 py-1.5 rounded-md text-[11px] font-medium text-center whitespace-nowrap transition-colors ${
                     active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900 bg-slate-50/70'
                   }`}
                 >
@@ -532,6 +579,15 @@ export default function App() {
                 onGoToCalculator={() => setSection('calculator')}
                 onExportBackup={handleExportBackup}
                 onImportBackup={handleImportBackup}
+              />
+            )}
+            {section === 'notes' && (
+              <NotesView
+                notes={notes}
+                sites={sites}
+                onAddNote={handleAddNote}
+                onUpdateNote={handleUpdateNote}
+                onDeleteNote={handleDeleteNote}
               />
             )}
           </ErrorBoundary>

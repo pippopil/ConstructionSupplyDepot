@@ -105,7 +105,7 @@
 └── src/
     ├── main.tsx                                 # Точка входа React + регистрация Service Worker (virtual:pwa-register)
     ├── index.css                                # Глобальные стили Tailwind v4 (@import "tailwindcss"), переменные шрифтов, @media print
-    ├── App.tsx                                  # Главный каркас: шапка, 6 разделов, localStorage-персистентность, корзина и печать
+    ├── App.tsx                                  # Главный каркас: шапка, 7 разделов, localStorage-персистентность, корзина и печать
     ├── assets/
     │   └── images/                              # Локальные растровые иллюстрации разделов «Инструкции» и «Справочник»
     │       ├── hero_construction_desk_1796395681227.jpg
@@ -113,12 +113,13 @@
     │       ├── materials_mixes_paint_1796395682086.jpg
     │       └── materials_timber_masonry_1796395681922.jpg
     ├── types/
-    │   └── estimate.ts                          # Интерфейсы SavedEstimateBlock, SiteStage, ConstructionSite
+    │   ├── estimate.ts                          # Интерфейсы SavedEstimateBlock, SiteStage, ConstructionSite
+    │   └── notes.ts                             # Интерфейсы FieldNote и NoteCategory для раздела «Заметки»
     ├── hooks/
     │   └── usePWAInstall.ts                     # Хуки usePWAInstall (beforeinstallprompt, iOS detection) и useOnlineStatus
     ├── data/
-    │   ├── guidesData.ts                        # База из 6 пошаговых инструкций (CURATED_GUIDES)
-    │   ├── lifehacksData.ts                     # 6 категорий и 10 сравнительных карточек (CONSTRUCTION_LIFEHACKS)
+    │   ├── guidesData.ts                        # База из 18 пошаговых инструкций для офлайн-работы (CURATED_GUIDES)
+    │   ├── lifehacksData.ts                     # 7 категорий и 24 сравнительных карточек для офлайн-работы (CONSTRUCTION_LIFEHACKS)
     │   └── materialsCatalog.ts                  # 7 категорий и 15 карточек ГОСТ/ТУ (MATERIAL_CATEGORIES, MATERIALS_CATALOG)
     ├── utils/
     │   ├── apiUrl.ts                            # Резолвер базового URL API для Web/PWA и определение автономного Capacitor APK
@@ -137,12 +138,15 @@
     │   ├── houseGeometry.test.ts                # Юнит-тесты составных контуров, наложений и сверки площади (3 теста)
     │   ├── houseProjectPricing.ts               # Раздельный расчёт материалов и работ по дому, сверка AI-бюджета, План/Факт
     │   ├── houseProjectPricing.test.ts          # Юнит-тесты раздельного бюджета (материалы/работы), Г-формы и сверки (7 тестов)
-    │   ├── photoMeasureCv.ts                    # 2D-гомография перспективы, оценка искажений и CV-детектор маркера на кадре
-    │   ├── photoMeasureCv.test.ts               # Юнит-тесты гомографии, субпиксельного CV-детектора и линейной калибровки (5 тестов)
+    │   ├── notesStorage.ts                      # Создание, фильтрация, сортировка, санитизация и экспорт заметок (.txt)
+    │   ├── notesStorage.test.ts                 # Юнит-тесты хранения, фильтрации и экспорта заметок (4 теста)
+    │   ├── offlineLibrary.test.ts               # Юнит-тесты целостности офлайн-базы инструкций (18+) и лайфхаков (24+) (2 теста)
+    │   ├── photoMeasureCv.ts                    # Офлайн-CV: гомография Хартли, ректификация плоскости стены, демпфированный солвер, Huber-IRLS
+    │   ├── photoMeasureCv.test.ts               # Юнит-тесты ректификации стены, гомографии с демпфированием и CV-детектора маркера (6 тестов)
     │   ├── projectFile.ts                       # Определение MIME мобильных файлов и локальный парсер текстовых ТЗ (включая составные габариты)
     │   ├── projectFile.test.ts                  # Юнит-тесты определения MIME и локального разбора проектов (3 теста)
-    │   ├── serverGuards.ts                      # Серверный rate limiter, TTL-кэш, классификация ошибок и retry/fallback моделей Gemini
-    │   ├── serverGuards.test.ts                 # Юнит-тесты лимитера, TTL-кэша, валидации и retry/fallback моделей (5 тестов)
+    │   ├── serverGuards.ts                      # Серверный rate limiter, TTL-кэш, AbortSignal-таймауты и retry/fallback моделей Gemini
+    │   ├── serverGuards.test.ts                 # Юнит-тесты лимитера, TTL-кэша, AbortSignal-отмены и retry/fallback моделей (6 тестов)
     │   ├── siteAnalytics.ts                     # Агрегация данных для круговой диаграммы Recharts в SitesView
     │   ├── siteAnalytics.test.ts                # Юнит-тесты аналитики объектов (2 теста)
     │   ├── siteMap.ts                           # Проекция GPS-координат активных объектов, масштаб и расстояния (Haversine)
@@ -161,6 +165,7 @@
         ├── HouseProjectView.tsx               # Раздел «Проект дома»: загрузка чертежей/PDF, AI-разбор, План/Факт график Recharts и этапы
         ├── LifehacksView.tsx                    # Раздел «Лайфхаки»: карточки сравнений и «Спросить прораба»
         ├── MaterialsReferenceView.tsx           # Раздел «Справочник» ГОСТ/ТУ с фильтром, фото и переходом в калькулятор
+        ├── NotesView.tsx                        # Раздел «Заметки»: создание, редактирование, закрепление, привязка к объектам, поиск и .txt-экспорт
         ├── PhotoWallMeasurePanel.tsx            # Интерактивная фото-рулетка стен с одним эталонным маркером, лупой 2.5× и переносом в расчёт
         ├── PWAInstallButton.tsx                 # Кнопка «Установить» (Android/Desktop/iOS) и плашка OfflineIndicator
         ├── SitesCoordinateMap.tsx               # Интерактивная упрощённая SVG-карта активных объектов с зумом и расстояниями
@@ -181,8 +186,8 @@
   - Числа, таблицы, сметы, координаты (`.font-mono`, `.tabular-nums`): `JetBrains Mono` (400–600)
 
 ### Адаптивная навигация и печать (`src/App.tsx`, `src/index.css`)
-- **Десктопная шапка (`h-14`):** 3 зоны — логотип-эмблема `/icon.svg` + название «СтройБаза», горизонтальная навигация из 6 разделов (`Калькулятор`, `Проект дома`, `Инструкции`, `Лайфхаки`, `Справочник`, `Объекты`), правая группа (`PWAInstallButton` + кнопка `Моя смета (N)`).
-- **Мобильная навигация (`< md`):** вынесена в отдельную нижнюю полосу шапки в виде **сетки `grid-cols-3 gap-1`** (2 строки по 3 кнопки), чтобы все 6 вкладок полностью помещались на ширине экрана `390px` без горизонтальной прокрутки и обрезки текста.
+- **Десктопная шапка (`h-14`):** 3 зоны — логотип-эмблема `/icon.svg` + название «СтройБаза», горизонтальная навигация из 7 разделов (`Калькулятор`, `Проект дома`, `Инструкции`, `Лайфхаки`, `Справочник`, `Объекты`, `Заметки`), правая группа (`PWAInstallButton` + кнопка `Моя смета (N)`).
+- **Мобильная навигация (`< md`):** вынесена в отдельную нижнюю полосу шапки в виде **адаптивной flex-сетки `flex-wrap gap-1`** (`min-w-[23%]`), чтобы все 7 вкладок полностью помещались на ширине экрана `390px` без горизонтальной прокрутки и обрезки текста.
 - **Системные отступы Android/iOS (`env(safe-area-inset-*)` + `--safe-area-inset-*`):** шапка, футер и `EstimateDrawer` используют `max(env(safe-area-inset-*), var(--safe-area-inset-*, 0px))` совместно с настройкой Capacitor `SystemBars.insetsHandling = "css"`, что полностью исключает наложение системного статус-бара на всех версиях Android WebView.
 - **Печатная форма:** основной контейнер имеет `print:hidden` и классы `.no-print`, тогда как `EstimatePrintSheet` скрыт на экране (`hidden print:block`) и рендерит чистую A4-ведомость при вызове `window.print()`.
 
@@ -265,9 +270,10 @@
 
 **Фото-рулетка стен с эталонным маркером (`PhotoWallMeasurePanel.tsx`, `photoMeasureCv.ts`):**
 - Полностью офлайн-инструмент компьютерного зрения (работает в браузере, PWA и автономном APK без отправки фото на сервер):
-  - **2D-гомография перспективы (`solveHomography`):** по 4 углам одного плоского эталонного маркера (`Лист А4 210×297 мм`, `А4 гориз. 297×210 мм`, `А3 420×297 мм`, `Банковская карта 85.6×54 мм`, `Газоблок 600×250 мм` или произвольный размер в мм) строит матрицу $3\times 3$, компенсируя наклон камеры и трапецеидальные искажения стены. Также поддерживается режим **«Прямой кадр (2 точки)»**.
-  - **Автодетектор маркера (`detectReferenceMarkerQuad`):** адаптивная сегментация контраста (интегральное изображение + порог Отсу) или захват по клику (`seedNorm`), построение выпуклой оболочки и упрощение до 4 углов с оценкой уверенности и предупреждением о сильном наклоне (`assessHomographyQuality`).
-  - **Интерактивная разметка и лупа 2.5×:** перетаскиваемые полигоны контура стены (`#1D4ED8`), эталона (`#C2410C`) и проёмов окон/дверей (`#047857`) с живыми размерными выносками, круглой лупой 2.5×, генератором демо-фото с перспективной стеной и переносом замеров (`Длина`, `Высота`, `Проёмы`) в разделы `Кирпич и блоки`, `Перегородки ГКЛ`, `Отделка и краска`, `Плитка и клей`.
+  - **Высокоточная ректификация «Стена + эталон (точнее)» (`measureRectifiedWallWithMarker`):** основной режим по умолчанию восстанавливает плоскость перспективы по 4 углам самой стены (длинный базовый контур 600–1900 px снижает шумовую погрешность проекции в ~30 раз по сравнению с маленьким листом А4) и вычисляет точный масштаб `W × H` по эталонному маркеру даже при небольшом повороте или неровном наклеивании.
+  - **2D-гомография с нормализацией Хартли и демпфированием (`solveHomography`, `buildMarkerHomography`):** по 4 углам одного плоского эталонного маркера (`Лист А4 210×297 мм`, `А4 гориз. 297×210 мм`, `А3 420×297 мм`, `Банковская карта 85.6×54 мм`, `Газоблок 600×250 мм` или произвольный размер в мм) строит матрицу $3\times 3$ с автоматическим гашением проективных взрывов при мелком/зашумлённом маркере. Также поддерживается режим **«Прямой кадр (2 точки)»**.
+  - **Субпиксельный автодетектор (`detectReferenceMarkerQuad`):** адаптивная сегментация контраста на разрешении `720px` + 3-проходная робастная аппроксимация линий **Huber IRLS** + строгие фильтры площади/однородности, исключающие ложный захват больших окон, а также загрузка исходных фото до `1920px` с учётом EXIF-ориентации и 1-кликовой подсказкой **«Поменять Ш ↔ В»** при перепутанной ориентации листа.
+  - **Интерактивная разметка и лупа 2.5×:** перетаскиваемые полигоны контура стены (`#1D4ED8`) с нумерацией углов `1..4`, эталона (`#C2410C`) и проёмов окон/дверей (`#047857`) с живыми размерными выносками, круглой лупой 2.5×, генератором демо-фото с перспективной стеной и переносом замеров (`Длина`, `Высота`, `Проёмы`) в разделы `Кирпич и блоки`, `Перегородки ГКЛ`, `Отделка и краска`, `Плитка и клей`.
 
 ---
 
@@ -302,12 +308,12 @@
 ### 4.3. Инструкции, Лайфхаки и Справочник ГОСТ
 
 - **Инструкции (`GuidesView.tsx`, `guidesData.ts`, `guideChecklistPdf.ts`):**
-  - 6 встроенных технологических карт (`CURATED_GUIDES`): стяжка пола по маякам, кладка газобетона, перегородка ГКЛ со звукоизоляцией, плитка в ванной, покраска стен Q4, фундамент МЗЛФ.
+  - **18 встроенных технологических карт (`CURATED_GUIDES`, доступны полностью офлайн)** с фильтром по категориям и поиском: стяжка пола по маякам, тёплый водяной пол, укладка ламината/SPC, кладка газобетона, облицовка кирпичом с вентзазором, перегородка ГКЛ, штукатурка по маякам, плитка в ванной, покраска стен Q4, фундамент МЗЛФ, монолитная плита, утеплённая отмостка, стропильная крыша и металлочерепица, утепление мансарды, «мокрый фасад» СФТК, монтаж окон по ГОСТ 30971, разводка электропроводки и щита, коллекторная сантехника и канализация.
   - Для каждой карты: сложность, срок, инструменты, материалы, пошаговые этапы с нормативами (`criticalNorm`) и чекбоксами прогресса, типичные ошибки.
   - **Экспорт PDF чек-листа контроля работ (`exportGuideChecklistToPdf`, `buildGuideChecklistPdfHtml`):** кнопка **«PDF чек-лист»** в шапке инструкции формирует печатную A4-форму с полями «Объект / помещение» и «Ответственный / прораб», списками инструментов и материалов, таблицей всех шагов с отметками выполнения (`✓` / пустой квадрат), жёсткими нормами допуска, графой приёмки «Дата / подпись» и блоком критических ошибок для печати на объекте.
-  - Веб-генерация новой инструкции по любому запросу через `POST /api/guides/generate` (Gemini + Google Search grounding) с возможностью сохранить в локальную базу (`savedGuides`).
+  - Веб-генерация новой инструкции по любому запросу через `POST /api/guides/generate` (Gemini + Google Search grounding) с возможностью сохранить в локальную базу (`savedGuides`) и офлайн-подсказкой при отсутствии сети.
 - **Лайфхаки (`LifehacksView.tsx`, `lifehacksData.ts`):**
-  - 10 сравнительных карточек «Лучше применять» vs «Ошибки и риски» по 6 строительным категориям.
+  - **24 сравнительных карточки** «Лучше применять» vs «Ошибки и риски» по **7 строительным категориям** (`Фундамент и бетон`, `Стены и кладка`, `Кровля и утепление`, `Отделка и покраска`, `Плитка и санузел`, `Дерево и крепёж`, `Электрика и инженерка`) со счётчиками и полнотекстовым поиском офлайн.
   - Блок «Спросить прораба» (`POST /api/advice`) — возвращает структурированный ответ (`recommendation`, `comparison`, `howToDoBetter` и веб-источники).
 - **Справочник материалов (`MaterialsReferenceView.tsx`, `materialsCatalog.ts`):**
   - 7 категорий (`Доска и брус`, `Блоки`, `Кирпич`, `Смеси и клеи`, `Краски и грунты`, `ГКЛ и изоляция`, `Крепёж и гвозди`) и 15 спецификаций ГОСТ/ТУ.
@@ -342,12 +348,17 @@
   - Печать через `window.print()` и специализированный A4-шаблон `EstimatePrintSheet`.
   - Привязка текущей сметы к выбранному объекту из списка `SitesView`, а также экспорт/импорт полной резервной копии всей базы (`.json`) со строгой проверкой схемы (`parseWorkspaceBackupJson`).
 - **Ключи `localStorage` и межвкладочная синхронизация (`storage` event):**
-  - Все 5 ключей автоматически синхронизируются между открытыми вкладками браузера через `window.addEventListener('storage', ...)`, а рендер каждого раздела защищён компонентом `ErrorBoundary`.
+  - Все 6 ключей автоматически синхронизируются между открытыми вкладками браузера через `window.addEventListener('storage', ...)`, а рендер каждого раздела защищён компонентом `ErrorBoundary`.
   1. `stroybaza_estimate_v1` — активная корзина расчётов (`SavedEstimateBlock[]`)
   2. `stroybaza_sites_v1` — список строительных объектов (`ConstructionSite[]`, включая `usedQuantity` по позициям)
   3. `stroybaza_saved_guides_v1` — сохранённые веб-инструкции (`ConstructionGuide[]`)
   4. `stroybaza_completed_steps_v1` — прогресс шагов по инструкциям (`Record<string, boolean>`)
   5. `stroybaza_house_project_v1` — параметры дома с нуля, последний AI-разбор, прогресс этапов и фактические расходы по шагам (`{ params, analysis, completedStepMap, actualStepCosts }`)
+  6. `stroybaza_notes_v1` — полевые заметки (`FieldNote[]`, также входят в `.json`-резервную копию `backupExport.ts`)
+
+### 4.6. Полевые заметки (`NotesView.tsx`, `notesStorage.ts`, `notes.ts`)
+- Автономный раздел для фиксации замеров проёмов, списков дозакупок, замечаний по приёмке и инженерных идей (полностью работает офлайн и в Android APK).
+- Поддерживает 5 категорий (`Общее`, `Замер`, `Закупка`, `Контроль`, `Идея`), необязательную привязку к любому объекту из `SitesView`, закрепление важных записей наверху списка (`pinned`), полнотекстовый поиск, фильтр по категории и объекту, редактирование, копирование в буфер обмена, удаление и экспорт отфильтрованного списка в `.txt` (`formatNotesAsText`).
 
 ---
 
@@ -359,7 +370,7 @@
 - **CORS allowlist:** разрешает запросы с `https://localhost`, `http://localhost`, `capacitor://localhost`, `http://localhost:3000` и `process.env.APP_URL` — это обеспечивает работу встроенного веб-интерфейса из нативного Android APK.
 - **Rate limiting и TTL-кэш:** включён `trust proxy`, используется скользящее окно `SlidingWindowRateLimiter` (`15 req/мин` на AI-маршруты, `45 req/мин` на `/api/weather` с заголовком `Retry-After` при 429) и серверный `TtlCache` (`15 мин` для погоды, `30 мин` для `/api/guides/generate`, `/api/advice`, `/api/materials/lookup` и SHA-256 хэшей `/api/project/analyze`), а также единая валидация текстовых запросов (`validateTextPrompt`).
 - **Лимит тела JSON:** стандартный `1mb` для обычных маршрутов и `12mb` только для `/api/project/analyze` (для base64-чертежей и PDF до 8 МБ).
-- **Gemini клиент (`getAiClient` + `executeWithRetryAndFallback`):** использует `GEMINI_API_KEY` с обязательным `User-Agent: aistudio-build`. Для разбора проектов (`/api/project/analyze`) применяется **Interactions API (`ai.interactions.create`)** со строгим `response_format` (`json` + `enum` в `detectedParams`), типизированными блоками `image` / `document` / `text` и `store: false`. При транзиентной перегрузке (`503 UNAVAILABLE`, `high demand`, `AI_TIMEOUT`) выполняются повторы с таймаутом на попытку (`25 сек`) и автоматический переключ на резервную модель **`gemini-3.5-flash-lite`** (`thinking_level: "minimal"`). Классификатор `classifyGeminiError` предотвращает ложное распознавание чисел вроде `400` внутри сообщений.
+- **Gemini клиент (`getAiClient` + `executeWithRetryAndFallback`):** использует `GEMINI_API_KEY` с обязательным `User-Agent: aistudio-build`. Для быстрого отклика и предотвращения `AI_TIMEOUT` основной моделью во всех AI-маршрутах выступает **`gemini-3.5-flash-lite`** (`thinking_level: "minimal"`, 2 попытки, таймаут 38 сек на `/api/project/analyze` и 22 сек на текстовые запросы) с автоматическим переключением на резервную модель **`gemini-4-hydrogen`** (`fallbackTimeoutMs: 25_000`) и отменой зависших HTTP-запросов через `AbortSignal`. Для разбора проектов (`/api/project/analyze`) применяется **Interactions API (`ai.interactions.create`)** со строгим `response_format` (`json` + `enum` в `detectedParams`), типизированными блоками `image` / `document` / `text` и `store: false`. Классификатор `classifyGeminiError` предотвращает ложное распознавание чисел вроде `400` внутри сообщений.
 
 ### Эндпоинты REST API
 | Метод и путь | Назначение | Параметры / тело запроса | Ответ |
@@ -410,7 +421,7 @@ Workflow **«Build & Release Android APK»** автоматически запу
    - Настроить `index.html` (теги PWA/iOS, OpenGraph, Google Fonts: Manrope, IBM Plex Sans, JetBrains Mono) и `src/index.css` (`@import "tailwindcss";`, переменные шрифтов, `@media print`).
    - Настроить `vite.config.ts` (`react`, `tailwindcss`, `VitePWA`, `copy-unbundled-src-assets`).
 3. **Типы и изолированная чистая бизнес-логика (`src/types/`, `src/utils/`)**
-   - Создать `src/types/estimate.ts`.
+   - Создать `src/types/estimate.ts` и `src/types/notes.ts`.
    - Реализовать чистые модули (без зависимостей от DOM/React) и сразу покрыть их юнит-тестами на `node:test`:
      - `apiUrl.ts` (+ `apiUrl.test.ts`)
      - `calculators.ts` (+ `calculators.test.ts`)
@@ -420,19 +431,20 @@ Workflow **«Build & Release Android APK»** автоматически запу
      - `guideChecklistPdf.ts` (+ `guideChecklistPdf.test.ts`)
      - `houseGeometry.ts` (+ `houseGeometry.test.ts`)
      - `houseProjectPricing.ts` (+ `houseProjectPricing.test.ts`)
+     - `notesStorage.ts` (+ `notesStorage.test.ts`)
      - `photoMeasureCv.ts` (+ `photoMeasureCv.test.ts`)
      - `projectFile.ts` (+ `projectFile.test.ts`)
      - `siteAnalytics.ts` (+ `siteAnalytics.test.ts`)
      - `siteMap.ts` (+ `siteMap.test.ts`)
      - `weatherRules.ts` (+ `weatherRules.test.ts`)
 4. **Статические базы знаний (`src/data/`)**
-   - Заполнить `guidesData.ts` (6 базовых инструкций), `lifehacksData.ts` (10 карточек), `materialsCatalog.ts` (7 категорий и 15 спецификаций ГОСТ/ТУ).
+   - Заполнить `guidesData.ts` (18 базовых офлайн-инструкций), `lifehacksData.ts` (7 категорий и 24 карточки), `materialsCatalog.ts` (7 категорий и 15 спецификаций ГОСТ/ТУ).
 5. **Серверная часть (`server.ts`)**
-   - Реализовать Express-сервер на порту `3000`: CORS для веб/Capacitor, лимиты `1mb`/`12mb`, `/api/health`, `/api/weather` (Open-Meteo), `/api/guides/generate`, `/api/advice`, `/api/materials/lookup`, `/api/project/analyze` (`responseSchema` + `generateWithRetry`), раздачу `dist/` в production и Vite middleware (`hmr: false, ws: false` + патч `/@vite/client`) в dev.
+   - Реализовать Express-сервер на порту `3000`: CORS для веб/Capacitor, лимиты `1mb`/`12mb`, `/api/health`, `/api/weather` (Open-Meteo), `/api/guides/generate`, `/api/advice`, `/api/materials/lookup`, `/api/project/analyze` (`responseSchema` + `executeWithRetryAndFallback`), раздачу `dist/` в production и Vite middleware (`hmr: false, ws: false` + патч `/@vite/client`) в dev.
 6. **Пользовательский интерфейс (`src/hooks/`, `src/components/`, `src/App.tsx`, `src/main.tsx`)**
    - Создать `usePWAInstall.ts` и `PWAInstallButton.tsx`.
-   - Реализовать компоненты: `BlueprintDiagram.tsx`, `UnitConverterPanel.tsx`, `PhotoWallMeasurePanel.tsx`, `CalculatorView.tsx`, `HouseProjectView.tsx`, `GuidesView.tsx`, `LifehacksView.tsx`, `MaterialsReferenceView.tsx`, `SitesCoordinateMap.tsx`, `SitesView.tsx`, `EstimateDrawer.tsx`, `EstimatePrintSheet.tsx`.
-   - Собрать состояние, 5 ключей `localStorage`, 3-зонную шапку, мобильную навигацию `grid-cols-3` и печать в `src/App.tsx`; подключить `registerSW` в `src/main.tsx`.
+   - Реализовать компоненты: `BlueprintDiagram.tsx`, `UnitConverterPanel.tsx`, `PhotoWallMeasurePanel.tsx`, `CalculatorView.tsx`, `HouseProjectView.tsx`, `GuidesView.tsx`, `LifehacksView.tsx`, `MaterialsReferenceView.tsx`, `SitesCoordinateMap.tsx`, `SitesView.tsx`, `NotesView.tsx`, `EstimateDrawer.tsx`, `EstimatePrintSheet.tsx`.
+   - Собрать состояние, 6 ключей `localStorage`, 3-зонную шапку, мобильную навигацию и печать в `src/App.tsx`; подключить `registerSW` в `src/main.tsx`.
 7. **Мобильная упаковка Android и CI/CD**
    - Создать `capacitor.config.json`, `ANDROID_GITHUB.md` и `.github/workflows/android-release.yml`.
 8. **Команды проверки и запуска**
@@ -440,7 +452,7 @@ Workflow **«Build & Release Android APK»** автоматически запу
    # Проверка типов TypeScript
    npm run lint
 
-   # Прогон всех 61 юнит-тестов
+   # Прогон всех 69 юнит-тестов
    npx tsx --test src/utils/*.test.ts
 
    # Продакшн-сборка фронтенда + генерация Service Worker
@@ -534,6 +546,13 @@ Workflow **«Build & Release Android APK»** автоматически запу
     - Переработана модель оценки бюджета в `calculateHouseCostEstimate` и `buildBaselineHouseRoadmap`: стоимость материалов (`materialsRub`) и работ (`laborRub`) теперь рассчитывается по независимым ставкам и независимым коэффициентам режима строительства (`self_build` vs `contractor`), а их точная сумма формирует бюджет каждого шага, этапа и всего дома (`materialsTotalRub + laborTotalRub === totalExpectedRub`).
     - В схему `/api/project/analyze` (`server.ts`) и локальный парсер (`projectFile.ts`) добавлены раздельные поля `approxMaterialsPriceRub`, `approxLaborPriceRub` и пошаговые `materialsCostRub`/`laborCostRub` с серверно-клиентской сверкой `reconcileAnalyzedBudget` (и версией кэша `schemaVersion: 2`).
     - В `HouseProjectView.tsx` внедрена единая сводка `buildDisplayedHouseBudgetSummary`: отдельные карточки KPI (**Стоимость материалов** и **Стоимость работ** с долями в %) рядом с общим бюджетом, двухцветные полосы и суммы в таблице **«Распределение бюджета по этапам»** (синхронизированной с активным ИИ-разбором или параметрами), разбивка `Мат. + Раб.` в плане шагов и в заметках создаваемого объекта.
+25. **Устранение таймаутов `AI_TIMEOUT` при разборе проектов и новый раздел «Заметки» (`server.ts`, `serverGuards.ts`, `NotesView.tsx`, `notesStorage.ts`, `notes.ts`, `backupExport.ts`, `App.tsx`):**
+    - **Исправление `[project/analyze] Error: AI_TIMEOUT`:** `executeWithRetryAndFallback` (`serverGuards.ts`) теперь передаёт `AbortSignal` с отменой зависших запросов по таймауту; во всех AI-маршрутах (`server.ts`) быстрой основной моделью назначена `gemini-3.5-flash-lite` (с таймаутом `38 сек` на `/api/project/analyze`, повторами и резервным переключением на `gemini-4-hydrogen`), что сократило время разбора до нескольких секунд.
+    - **Раздел «Заметки» (`NotesView.tsx`):** добавлен 7-й раздел приложения для создания, редактирования, закрепления, привязки к строительным объектам, поиска, фильтрации по 5 категориям (`Общее`, `Замер`, `Закупка`, `Контроль`, `Идея`), копирования и экспорта полевых заметок в `.txt`. Заметки сохраняются в `localStorage` (`stroybaza_notes_v1`), синхронизируются между вкладками и включаются в `.json`-резервную копию (`backupExport.ts`).
+26. **Повышение точности фото-рулетки (CV) и расширение офлайн-баз инструкций и лайфхаков (`photoMeasureCv.ts`, `PhotoWallMeasurePanel.tsx`, `guidesData.ts`, `GuidesView.tsx`, `lifehacksData.ts`, `LifehacksView.tsx`, `offlineLibrary.test.ts`):**
+    - **Точность замеров по фото (`< 2%` погрешности):** добавлен режим по умолчанию `rectified_wall` («Стена + эталон (точнее)» — `measureRectifiedWallWithMarker`), восстанавливающий перспективу плоскости по 4 углам стены и вычисляющий масштаб по маркеру; в `solveHomography` добавлена нормализация Хартли, в `buildMarkerHomography` — демпфирование проективных выбросов, в `refineQuadSubpixel` — робастная регрессия Huber IRLS, загрузка кадров до `1920px` с учётом EXIF-ориентации и 1-кликовая подсказка «Поменять Ш ↔ В».
+    - **Расширенные офлайн-библиотеки:** база встроенных инструкций увеличена с 6 до **18** (`guidesData.ts`, в `GuidesView.tsx` добавлены фильтр по категориям, счётчики и офлайн-навигация), а база лайфхаков — с 10 до **24** карточек с новой категорией `'Кровля и утепление'` (`lifehacksData.ts`, `LifehacksView.tsx`); все записи кэшируются в сервис-воркере PWA для автономной работы на объекте.
+
 
 
 

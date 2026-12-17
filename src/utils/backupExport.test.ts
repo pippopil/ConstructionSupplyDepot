@@ -47,6 +47,18 @@ test('buildWorkspaceBackupJson and parseWorkspaceBackupJson round-trip sites, us
       completedStepMap: { 'baseline:1': true },
       actualStepCosts: { 'baseline:1': 240000 },
     },
+    notes: [
+      {
+        id: 'n1',
+        title: 'Замер окна',
+        content: '1500×1500 мм',
+        category: 'measure',
+        siteId: 's1',
+        pinned: true,
+        createdAt: '2026-12-15T10:00:00.000Z',
+        updatedAt: '2026-12-15T10:00:00.000Z',
+      },
+    ],
   });
 
   const parsed = parseWorkspaceBackupJson(json, FALLBACK_PARAMS);
@@ -56,6 +68,8 @@ test('buildWorkspaceBackupJson and parseWorkspaceBackupJson round-trip sites, us
     assert.equal(parsed.data.sites[0].stage, 'Фундамент');
     assert.equal(parsed.data.houseState.params.areaM2, 150);
     assert.equal(parsed.data.houseState.actualStepCosts?.['baseline:1'], 240000);
+    assert.equal(parsed.data.notes?.length, 1);
+    assert.equal(parsed.data.notes?.[0].title, 'Замер окна');
   }
 });
 

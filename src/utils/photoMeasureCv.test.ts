@@ -10,6 +10,7 @@ import {
   measureQuadLinear,
   assessHomographyQuality,
   detectReferenceMarkerQuad,
+  measureRectifiedWallWithMarker,
   type Point2D,
 } from './photoMeasureCv';
 
@@ -281,4 +282,75 @@ test('full-res subpixel refinement yields accurate wall dimensions from auto-det
   assert.ok(Math.abs(measured.widthM - 4.2) < 0.25, `Expected ~4.20 m, got ${measured.widthM}`);
   assert.ok(Math.abs(measured.heightM - 2.7) < 0.2, `Expected ~2.70 m, got ${measured.heightM}`);
 });
+
+test('measureRectifiedWallWithMarker keeps <2% error under 1.5px marker noise and detects swapped A4 orientation', () => {
+  const imgW = 1920;
+  const imgH = 1280;
+
+  const wallWorld: Point2D[] = [
+    { x: 0, y: 0 },
+    { x: 4.2, y: 0 },
+    { x: 4.2, y: 2.7 },
+    { x: 0, y: 2.7 },
+  ];
+  const wallNorm = wallWorld.map((p) => projectTiltedWallPoint(p.x, p.y, imgW, imgH));
+
+  const markerWorld: Point2D[] = [
+    { x: 0.85, y: 1.08 },
+    { x: 0.85 + 0.21, y: 1.08 },
+    { x: 0.85 + 0.21, y: 1.08 + 0.297 },
+    { x: 0.85, y: 1.08 + 0.297 },
+  ];
+  const markerTrue = markerWorld.map((p) => projectTiltedWallPoint(p.x, p.y, imgW, imgH));
+  // Inject realistic 1.5 px corner error onto small marker
+  const markerNoisy = markerTrue.map((p, i) => ({
+    x: p.x + (i === 1 ? 1.5 / imgW : i === 2 ? -1.5 / imgW : 0),
+    y: p.y + (i === 2 ? 1.5 / imgH : 0),
+  }));
+
+  // 1) Wall-rectified calibration resists lever-arm blowup (<2% error)
+  const rectRes = measureRectifiedWallWithMarker(wallNorm, markerNoisy, 210, 297, imgW, imgH);
+  assert.ok(rectRes);
+  assert.equal(rectRes.orientationSwapSuggested, false);
+  assert.ok(Math.abs(rectRes.wall.widthM - 4.2) <= 0.06, `Expected ~4.20m, got ${rectRes.wall.widthM}`);
+  assert.ok(Math.abs(rectRes.wall.heightM - 2.7) <= 0.05, `Expected ~2.70m, got ${rectRes.wall.heightM}`);
+
+  // 2) Marker-only homography with pole/extreme-warp damping does not blow up when noise causes >3x viewport warp
+  const extremeNoisyMarker: Point2D[] = [
+    { x: 0.2, y: 0.4 },
+    { x: 0.2 + 34 / 960, y: 0.4 },
+    { x: 0.2 + 39 / 960, y: 0.4 + 54 / 640 },
+    { x: 0.2, y: 0.4 + 48 / 640 },
+  ];
+  const H_damped = buildMarkerHomography(extremeNoisyMarker, 210, 297, 960, 640);
+  assert.ok(H_damped);
+  const frontalWall = measureQuadMetrics(
+    H_damped,
+    [
+      { x: 0.1, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 0.9 },
+      { x: 0.1, y: 0.9 },
+    ],
+    960,
+    640
+  );
+  assert.ok(frontalWall);
+  assert.ok(
+    frontalWall.widthM > 2 && frontalWall.widthM < 7 && frontalWall.heightM > 1.5 && frontalWall.heightM < 5,
+    `Damped homography should stay bounded instead of exploding: ${frontalWall.widthM}x${frontalWall.heightM}`
+  );
+
+  // 3) Landscape A4 passed with Portrait A4 dimensions triggers orientationSwapSuggested
+  const landscapeMarkerWorld: Point2D[] = [
+    { x: 0.85, y: 1.08 },
+    { x: 0.85 + 0.297, y: 1.08 },
+    { x: 0.85 + 0.297, y: 1.08 + 0.21 },
+    { x: 0.85, y: 1.08 + 0.21 },
+  ].map((p) => projectTiltedWallPoint(p.x, p.y, imgW, imgH));
+  const swappedCheck = measureRectifiedWallWithMarker(wallNorm, landscapeMarkerWorld, 210, 297, imgW, imgH);
+  assert.ok(swappedCheck);
+  assert.equal(swappedCheck.orientationSwapSuggested, true);
+});
+
 

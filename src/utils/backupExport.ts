@@ -1,6 +1,8 @@
 import type { ConstructionGuide } from '../data/guidesData';
 import type { ConstructionSite, SavedEstimateBlock } from '../types/estimate';
+import type { FieldNote } from '../types/notes';
 import type { AnalyzedHouseProject, HouseProjectParams } from './houseProjectPricing';
+import { sanitizeNotesList } from './notesStorage';
 
 export interface WorkspaceBackupHouseState {
   params: HouseProjectParams;
@@ -17,6 +19,7 @@ export interface WorkspaceBackupData {
   savedGuides: ConstructionGuide[];
   completedSteps: Record<string, boolean>;
   houseState: WorkspaceBackupHouseState;
+  notes?: FieldNote[];
 }
 
 const VALID_STAGES = new Set([
@@ -71,6 +74,7 @@ export function buildWorkspaceBackupJson(data: Omit<WorkspaceBackupData, 'versio
     savedGuides: data.savedGuides,
     completedSteps: data.completedSteps,
     houseState: data.houseState,
+    ...(Array.isArray(data.notes) ? { notes: data.notes } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -163,6 +167,8 @@ export function parseWorkspaceBackupJson(
       : {}),
   };
 
+  const notes = Array.isArray(parsed.notes) ? sanitizeNotesList(parsed.notes) : undefined;
+
   return {
     ok: true,
     data: {
@@ -180,6 +186,7 @@ export function parseWorkspaceBackupJson(
         completedStepMap,
         actualStepCosts,
       },
+      ...(notes !== undefined ? { notes } : {}),
     },
   };
 }

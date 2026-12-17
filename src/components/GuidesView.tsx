@@ -41,6 +41,8 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
   onToggleStep,
 }) => {
   const allGuides = [...savedGuides, ...CURATED_GUIDES];
+  const categories = ['Все', ...Array.from(new Set(allGuides.map((g) => g.category)))];
+  const [selectedCategory, setSelectedCategory] = useState<string>('Все');
   const [selectedGuideId, setSelectedGuideId] = useState<string>(allGuides[0]?.id ?? '');
   const [searchQuery, setSearchQuery] = useState('');
   const [webQuery, setWebQuery] = useState('');
@@ -53,6 +55,8 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
   const [pdfError, setPdfError] = useState<string | null>(null);
 
   const filteredGuides = allGuides.filter((g) => {
+    const catOk = selectedCategory === 'Все' || g.category === selectedCategory;
+    if (!catOk) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -64,14 +68,22 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
 
   const activeGuide =
     webPreviewGuide ??
-    allGuides.find((g) => g.id === selectedGuideId) ??
+    filteredGuides.find((g) => g.id === selectedGuideId) ??
     filteredGuides[0] ??
+    allGuides.find((g) => g.id === selectedGuideId) ??
     CURATED_GUIDES[0];
 
   const handleGenerateFromWeb = async (customPrompt?: string) => {
     const q = (customPrompt ?? webQuery).trim();
     if (q.length < 3) {
       setWebError('Введите описание объекта или вида работ (минимум 3 символа).');
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setWebError(
+        `Нет подключения к сети. Ниже доступны ${CURATED_GUIDES.length} встроенных пошаговых инструкций без интернета.`
+      );
       return;
     }
 
@@ -90,7 +102,10 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
       setWebPreviewGuide(data.guide);
       setWebQuery(q);
     } catch (err) {
-      setWebError(err instanceof Error ? err.message : 'Ошибка при запросе инструкции.');
+      const msg = err instanceof Error ? err.message : 'Ошибка при запросе инструкции.';
+      setWebError(
+        `${msg} Вы можете пользоваться встроенной офлайн-базой (${CURATED_GUIDES.length} инструкций) ниже.`
+      );
     } finally {
       setIsLoadingWeb(false);
     }
@@ -203,7 +218,15 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Guides Sidebar List */}
         <div className="lg:col-span-4 bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div className="p-3.5 border-b border-slate-200">
+          <div className="p-3.5 border-b border-slate-200 space-y-2.5">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span className="font-semibold text-slate-700">Офлайн-библиотека</span>
+              <span data-testid="guides-offline-count" className="font-mono tabular-nums">
+                {CURATED_GUIDES.length} встроен.
+                {savedGuides.length > 0 ? ` + ${savedGuides.length} сохр.` : ''}
+              </span>
+            </div>
+
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -215,12 +238,54 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
                 className="w-full rounded-md border border-slate-200 bg-slate-50 pl-9 pr-3 py-1.5 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30"
               />
             </div>
+
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Категории инструкций">
+              {categories.map((cat) => {
+                const active = selectedCategory === cat;
+                const count =
+                  cat === 'Все'
+                    ? allGuides.length
+                    : allGuides.filter((g) => g.category === cat).length;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      setWebPreviewGuide(null);
+                      setSelectedCategory(cat);
+                    }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {cat} ({count})
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="divide-y divide-slate-100 max-h-[680px] overflow-y-auto">
             {filteredGuides.length === 0 ? (
-              <div className="p-6 text-center text-sm text-slate-500">
-                По запросу «{searchQuery}» ничего не найдено в локальной базе. Попробуйте «Получить из сети» выше.
+              <div className="p-6 text-center text-sm text-slate-500 space-y-2">
+                <p>
+                  По запросу «{searchQuery}» ничего не найдено в выбранной категории. Попробуйте
+                  сбросить фильтр или «Получить из сети» выше.
+                </p>
+                {(selectedCategory !== 'Все' || searchQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory('Все');
+                      setSearchQuery('');
+                    }}
+                    className="text-xs font-semibold text-[#C2410C] hover:underline"
+                  >
+                    Показать все {allGuides.length} инструкций
+                  </button>
+                )}
               </div>
             ) : (
               filteredGuides.map((guide) => {
