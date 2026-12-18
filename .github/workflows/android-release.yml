@@ -42,7 +42,7 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f "package-lock.json" ]; then
-            npm ci --legacy-peer-deps
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps --no-audit --no-fund
           elif [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
             bun install --frozen-lockfile || bun install
           else
