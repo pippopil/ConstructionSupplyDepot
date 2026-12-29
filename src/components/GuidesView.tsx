@@ -204,7 +204,7 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
             </div>
           ) : (
             <img
-              src="/src/assets/images/hero_construction_desk_1796395681227.jpg"
+              src="/src/assets/images/hero_construction_desk_1796395681227.webp"
               alt="Строительные чертежи, уровень и кирпич на рабочем столе инженера"
               referrerPolicy="no-referrer"
               onError={() => setHeroImgFailed(true)}

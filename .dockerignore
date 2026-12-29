@@ -1,0 +1,15 @@
+node_modules
+dist
+dev-dist
+android
+release-artifacts
+.git
+.playwright-cli
+.aistudio
+.env
+.env.*
+!.env.example
+*.log
+docs
+README.md
+ANDROID_GITHUB.md

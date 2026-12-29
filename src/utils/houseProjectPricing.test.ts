@@ -7,6 +7,8 @@ import {
   buildHouseBudgetProgress,
   reconcileAnalyzedBudget,
   buildDisplayedHouseBudgetSummary,
+  buildStageCostChartData,
+  formatCompactRubAxis,
   type AnalyzedHouseProject,
   type HouseProjectParams,
 } from './houseProjectPricing';
@@ -200,3 +202,54 @@ test('reconcileAnalyzedBudget & buildDisplayedHouseBudgetSummary keep Materials 
   assert.equal(aiSummary.stages.reduce((a, s) => a + s.materialsRub, 0), aiSummary.materialsTotalRub);
   assert.equal(aiSummary.stages.reduce((a, s) => a + s.laborRub, 0), aiSummary.laborTotalRub);
 });
+
+test('buildStageCostChartData computes metric totals, shares, short labels, and handles zero/custom stages', () => {
+  const estimate = calculateHouseCostEstimate(BASE_PARAMS);
+
+  const totalChart = buildStageCostChartData(estimate.stages, 'total');
+  assert.equal(totalChart.totalRub, estimate.totalExpectedRub);
+  assert.equal(totalChart.data.length, estimate.stages.length);
+  assert.equal(totalChart.data[0].shortLabel, 'Фундамент');
+  assert.equal(totalChart.data[2].shortLabel, 'Кровля');
+  assert.ok(
+    totalChart.data.every((d) => d.materialsShareInStage + d.laborShareInStage === 100)
+  );
+  const sumShare = totalChart.data.reduce((a, d) => a + d.sharePercent, 0);
+  assert.ok(sumShare >= 99.5 && sumShare <= 100.5);
+
+  const matChart = buildStageCostChartData(estimate.stages, 'materials');
+  assert.equal(matChart.totalRub, estimate.materialsTotalRub);
+  assert.equal(matChart.data[0].value, estimate.stages[0].materialsRub);
+
+  const labChart = buildStageCostChartData(estimate.stages, 'labor');
+  assert.equal(labChart.totalRub, estimate.laborTotalRub);
+  assert.equal(labChart.data[0].value, estimate.stages[0].laborRub);
+
+  const zeroAndCustom = buildStageCostChartData(
+    [
+      {
+        id: 'ai-step-1',
+        title: 'Длинное название нестандартного этапа строительства дома (вариант 2)',
+        description: '',
+        materialsRub: 0,
+        laborRub: 0,
+        totalRub: 0,
+        sharePercent: 0,
+        durationWeeks: 0,
+        keyMaterials: [],
+      },
+    ],
+    'total'
+  );
+  assert.equal(zeroAndCustom.totalRub, 0);
+  assert.equal(zeroAndCustom.data[0].sharePercent, 0);
+  assert.equal(zeroAndCustom.data[0].materialsShareInStage, 0);
+  assert.ok(zeroAndCustom.data[0].shortLabel.endsWith('…'));
+  assert.ok(zeroAndCustom.data[0].shortLabel.length <= 15);
+
+  assert.equal(formatCompactRubAxis(1500000), '1.5M');
+  assert.equal(formatCompactRubAxis(2000000), '2M');
+  assert.equal(formatCompactRubAxis(420000), '420k');
+  assert.equal(formatCompactRubAxis(500), '500');
+});
+

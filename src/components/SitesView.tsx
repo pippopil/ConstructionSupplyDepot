@@ -4,6 +4,7 @@ import {
   Plus,
   Trash2,
   FileText,
+  FileSpreadsheet,
   Printer,
   Check,
   Navigation,
@@ -40,6 +41,7 @@ import {
   aggregateEstimateLines,
   buildEstimateFilename,
   downloadTextFile,
+  formatEstimateAsCsv,
   formatEstimateAsText,
 } from '../utils/estimateExport';
 import {
@@ -114,6 +116,7 @@ export const SitesView: React.FC<SitesViewProps> = ({
   // Edit notes / feedback state
   const [notesSavedNotice, setNotesSavedNotice] = useState(false);
   const [loadedNotice, setLoadedNotice] = useState(false);
+  const [downloadedCsvNotice, setDownloadedCsvNotice] = useState(false);
 
   // Backup import/export feedback
   const backupInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -266,6 +269,18 @@ export const SitesView: React.FC<SitesViewProps> = ({
       notes: site.notes,
     });
     downloadTextFile(buildEstimateFilename(site.name, 'txt'), content);
+  };
+
+  const handleExportSiteCsv = (site: ConstructionSite) => {
+    const csv = formatEstimateAsCsv(site.estimates, {
+      siteName: site.name,
+      address: site.address || site.coordinates,
+      notes: site.notes,
+      includeUsage: true,
+    });
+    downloadTextFile(buildEstimateFilename(site.name, 'csv'), csv, 'text/csv;charset=utf-8');
+    setDownloadedCsvNotice(true);
+    setTimeout(() => setDownloadedCsvNotice(false), 2000);
   };
 
   const handleRemoveBlockFromSite = (site: ConstructionSite, blockId: string) => {
@@ -1206,6 +1221,19 @@ export const SitesView: React.FC<SitesViewProps> = ({
                         >
                           <FileText className="w-3.5 h-3.5" />
                           Скачать .txt
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="btn-site-export-csv"
+                          onClick={() => handleExportSiteCsv(activeSite)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          {downloadedCsvNotice ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                          )}
+                          {downloadedCsvNotice ? 'CSV скачан' : 'Скачать .csv'}
                         </button>
                         <button
                           type="button"

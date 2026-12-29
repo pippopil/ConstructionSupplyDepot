@@ -18,6 +18,8 @@ import {
 } from '../data/materialsCatalog';
 import type { CalculatorTabId } from './BlueprintDiagram';
 import { apiUrl } from '../utils/apiUrl';
+import { RetailPricesTable } from './RetailPricesTable';
+import { RETAIL_PRICE_ITEMS } from '../data/retailPricesData';
 
 interface MaterialsReferenceViewProps {
   onOpenCalculator: (tab: CalculatorTabId) => void;
@@ -26,7 +28,7 @@ interface MaterialsReferenceViewProps {
 export const MaterialsReferenceView: React.FC<MaterialsReferenceViewProps> = ({
   onOpenCalculator,
 }) => {
-  const [activeCategory, setActiveCategory] = useState<MaterialCategoryId | 'all'>('all');
+  const [activeCategory, setActiveCategory] = useState<MaterialCategoryId | 'all' | 'prices'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Web lookup for any uncommon material
@@ -143,6 +145,20 @@ export const MaterialsReferenceView: React.FC<MaterialsReferenceViewProps> = ({
         >
           Все разделы ({MATERIALS_CATALOG.length})
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeCategory === 'prices'}
+          data-testid="materials-tab-prices"
+          onClick={() => setActiveCategory('prices')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+            activeCategory === 'prices'
+              ? 'bg-[#C2410C] text-white'
+              : 'bg-white border border-orange-200 text-[#9A3412] hover:bg-orange-50'
+          }`}
+        >
+          Цены поставщиков ({RETAIL_PRICE_ITEMS.length})
+        </button>
         {MATERIAL_CATEGORIES.map((cat) => {
           const isActive = activeCategory === cat.id;
           return (
@@ -201,6 +217,14 @@ export const MaterialsReferenceView: React.FC<MaterialsReferenceViewProps> = ({
         </div>
       )}
 
+      {/* Retail Price Comparison Table on "Prices" and "All" views */}
+      {(activeCategory === 'prices' || activeCategory === 'all') && (
+        <RetailPricesTable
+          externalSearchQuery={searchQuery}
+          onOpenCalculator={onOpenCalculator}
+        />
+      )}
+
       {/* Visual Reference Gallery strip on "All" view */}
       {activeCategory === 'all' && !searchQuery && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -228,31 +252,33 @@ export const MaterialsReferenceView: React.FC<MaterialsReferenceViewProps> = ({
         </div>
       )}
 
-      {/* Material Spec Cards */}
-      {filteredMaterials.length === 0 && !webMaterialResult ? (
-        <div className="bg-white border border-dashed border-slate-300 rounded-lg p-8 text-center space-y-3">
-          <p className="text-sm font-semibold text-slate-900">
-            В оффлайн-справочнике материал «{searchQuery}» не найден
-          </p>
-          <p className="text-sm text-slate-500 max-w-md mx-auto">
-            Нажмите кнопку ниже, чтобы получить технические характеристики, размеры и область применения из сети.
-          </p>
-          <button
-            type="button"
-            onClick={handleWebLookup}
-            disabled={isLookingUp}
-            className="px-4 py-2 rounded-lg bg-[#C2410C] hover:bg-[#9A3412] text-white text-sm font-semibold transition-colors inline-flex items-center gap-2"
-          >
-            {isLookingUp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
-            Найти «{searchQuery}» в сети
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-          {filteredMaterials.map((item) => (
-            <MaterialCard key={item.id} item={item} onOpenCalculator={onOpenCalculator} />
-          ))}
-        </div>
+      {/* Material Spec Cards (hidden when focused exclusively on "Prices" tab) */}
+      {activeCategory !== 'prices' && (
+        filteredMaterials.length === 0 && !webMaterialResult ? (
+          <div className="bg-white border border-dashed border-slate-300 rounded-lg p-8 text-center space-y-3">
+            <p className="text-sm font-semibold text-slate-900">
+              В оффлайн-справочнике материал «{searchQuery}» не найден
+            </p>
+            <p className="text-sm text-slate-500 max-w-md mx-auto">
+              Нажмите кнопку ниже, чтобы получить технические характеристики, размеры и область применения из сети.
+            </p>
+            <button
+              type="button"
+              onClick={handleWebLookup}
+              disabled={isLookingUp}
+              className="px-4 py-2 rounded-lg bg-[#C2410C] hover:bg-[#9A3412] text-white text-sm font-semibold transition-colors inline-flex items-center gap-2"
+            >
+              {isLookingUp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
+              Найти «{searchQuery}» в сети
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+            {filteredMaterials.map((item) => (
+              <MaterialCard key={item.id} item={item} onOpenCalculator={onOpenCalculator} />
+            ))}
+          </div>
+        )
       )}
     </div>
   );

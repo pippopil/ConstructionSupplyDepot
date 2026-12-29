@@ -64,6 +64,7 @@ import {
   type FootprintShapeType,
   type FootprintZone,
 } from '../utils/houseGeometry';
+import { HouseStageCostChart } from './HouseStageCostChart';
 
 interface HouseProjectViewProps {
   params: HouseProjectParams;
@@ -222,6 +223,7 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [addedToEstimate, setAddedToEstimate] = useState(false);
   const [createdSiteNotice, setCreatedSiteNotice] = useState(false);
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
 
   const isCompositeMode = Boolean(
     (params.footprintZones && params.footprintZones.length > 0) ||
@@ -1679,12 +1681,28 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
                 <span className="font-bold text-slate-900">{formatRub(displayedTotalExpected)}</span>
               </div>
             </div>
+            <HouseStageCostChart
+              stages={budgetSummary.stages}
+              selectedStageId={selectedStageId}
+              onSelectStage={setSelectedStageId}
+            />
             <div className="divide-y divide-slate-100">
               {budgetSummary.stages.map((stage) => {
                 const matRatioInStage =
                   stage.totalRub > 0 ? Math.round((stage.materialsRub / stage.totalRub) * 100) : 55;
+                const isSelected = selectedStageId === stage.id;
                 return (
-                  <div key={stage.id} className="px-4 py-3 space-y-1.5">
+                  <button
+                    key={stage.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedStageId(isSelected ? null : stage.id)}
+                    className={`w-full text-left px-4 py-3 space-y-1.5 transition-colors ${
+                      isSelected
+                        ? 'bg-orange-50/70 shadow-[inset_3px_0_0_#C2410C]'
+                        : 'hover:bg-slate-50/80'
+                    }`}
+                  >
                     <div className="flex items-baseline justify-between gap-3">
                       <div className="text-sm font-semibold text-slate-900">{stage.title}</div>
                       <div className="font-mono tabular-nums text-sm font-bold text-slate-900 whitespace-nowrap shrink-0">
@@ -1721,7 +1739,7 @@ export const HouseProjectView: React.FC<HouseProjectViewProps> = ({
                         <span className="text-slate-500">~{stage.durationWeeks} нед.</span>
                       )}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>

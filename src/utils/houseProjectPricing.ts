@@ -860,3 +860,132 @@ export function buildDisplayedHouseBudgetSummary(
   };
 }
 
+export type StageCostChartMetric = 'total' | 'materials' | 'labor';
+
+export interface HouseStageChartDatum {
+  id: string;
+  title: string;
+  shortLabel: string;
+  materialsRub: number;
+  laborRub: number;
+  totalRub: number;
+  /** Value plotted according to the active metric ('total' | 'materials' | 'labor'). */
+  value: number;
+  /** Share (%) of the currently selected metric total. */
+  sharePercent: number;
+  /** Share (%) of materials inside this specific stage. */
+  materialsShareInStage: number;
+  /** Share (%) of labor inside this specific stage. */
+  laborShareInStage: number;
+  durationWeeks: number;
+  color: string;
+}
+
+export interface HouseStageChartSummary {
+  metric: StageCostChartMetric;
+  totalRub: number;
+  data: HouseStageChartDatum[];
+}
+
+const BASELINE_STAGE_SHORT_LABELS: Record<string, string> = {
+  foundation: 'Фундамент',
+  walls: 'Коробка',
+  roof: 'Кровля',
+  facade_windows: 'Окна/фасад',
+  engineering: 'Инженерия',
+  interior: 'Отделка',
+};
+
+const STAGE_CHART_COLORS = [
+  '#0F172A', // deep slate
+  '#1D4ED8', // engineering blue
+  '#C2410C', // safety terracotta
+  '#0F766E', // steel teal
+  '#B45309', // warm amber
+  '#475569', // muted slate
+  '#0369A1', // cobalt
+  '#9A3412', // burnt orange
+];
+
+function buildShortStageLabel(stage: HouseCostStage, index: number): string {
+  const mapped = BASELINE_STAGE_SHORT_LABELS[stage.id];
+  if (mapped) return mapped;
+
+  const cleaned = stage.title.replace(/\([^)]*\)/g, '').trim();
+  if (!cleaned) return `Этап ${index + 1}`;
+  if (cleaned.length <= 13) return cleaned;
+
+  const words = cleaned.split(/\s+/);
+  let label = words[0];
+  if (label.length > 12) {
+    return `${label.slice(0, 11)}…`;
+  }
+  if (words.length > 1 && `${label} ${words[1]}`.length <= 13) {
+    label = `${label} ${words[1]}`;
+  }
+  return `${label.replace(/[.,;:]+$/, '')}…`;
+}
+
+export function formatCompactRubAxis(value: number): string {
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) {
+    const num = value / 1_000_000;
+    return `${Number.isInteger(num) ? num : num.toFixed(1)}M`;
+  }
+  if (abs >= 1_000) {
+    return `${Math.round(value / 1_000)}k`;
+  }
+  return String(Math.round(value));
+}
+
+/**
+ * Prepares normalized chart points for Recharts BarChart & PieChart in HouseProjectView.
+ * Recomputes shares relative to the active metric ('total' | 'materials' | 'labor').
+ */
+export function buildStageCostChartData(
+  stages: HouseCostStage[],
+  metric: StageCostChartMetric = 'total'
+): HouseStageChartSummary {
+  const safeStages = stages.map((s) => ({
+    ...s,
+    materialsRub: Number.isFinite(s.materialsRub) && s.materialsRub > 0 ? s.materialsRub : 0,
+    laborRub: Number.isFinite(s.laborRub) && s.laborRub > 0 ? s.laborRub : 0,
+    totalRub: Number.isFinite(s.totalRub) && s.totalRub > 0 ? s.totalRub : 0,
+  }));
+
+  const pickValue = (s: HouseCostStage) => {
+    if (metric === 'materials') return s.materialsRub;
+    if (metric === 'labor') return s.laborRub;
+    return s.materialsRub + s.laborRub > 0 ? s.materialsRub + s.laborRub : s.totalRub;
+  };
+
+  const totalRub = safeStages.reduce((acc, s) => acc + pickValue(s), 0);
+
+  const data: HouseStageChartDatum[] = safeStages.map((s, idx) => {
+    const stageTotal = s.materialsRub + s.laborRub > 0 ? s.materialsRub + s.laborRub : s.totalRub;
+    const value = pickValue(s);
+    const materialsShareInStage =
+      stageTotal > 0 ? Math.round((s.materialsRub / stageTotal) * 100) : 0;
+
+    return {
+      id: s.id,
+      title: s.title,
+      shortLabel: buildShortStageLabel(s, idx),
+      materialsRub: s.materialsRub,
+      laborRub: s.laborRub,
+      totalRub: stageTotal,
+      value,
+      sharePercent: totalRub > 0 ? Math.round((value / totalRub) * 1000) / 10 : 0,
+      materialsShareInStage,
+      laborShareInStage: stageTotal > 0 ? Math.max(0, 100 - materialsShareInStage) : 0,
+      durationWeeks: s.durationWeeks,
+      color: STAGE_CHART_COLORS[idx % STAGE_CHART_COLORS.length],
+    };
+  });
+
+  return {
+    metric,
+    totalRub,
+    data,
+  };
+}

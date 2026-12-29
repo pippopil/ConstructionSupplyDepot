@@ -34,7 +34,7 @@ export const MATERIAL_CATEGORIES: MaterialCategoryMeta[] = [
     label: 'Пиломатериалы (доска, брус, плиты)',
     shortLabel: 'Доска и брус',
     description: 'Стандартные сечения доски и бруса, влажность, сортность и выбор листовых древесных плит.',
-    imagePath: '/src/assets/images/materials_timber_masonry_1796395681922.jpg',
+    imagePath: '/src/assets/images/materials_timber_masonry_1796395681922.webp',
   },
   {
     id: 'blocks',
@@ -53,7 +53,7 @@ export const MATERIAL_CATEGORIES: MaterialCategoryMeta[] = [
     label: 'Смеси, бетон, клеи и затирки',
     shortLabel: 'Смеси и клеи',
     description: 'Марки цемента и бетона, гипсовые и цементные штукатурки, шпаклёвки, классы плиточных клеев C0–C2 S1.',
-    imagePath: '/src/assets/images/materials_mixes_paint_1796395682086.jpg',
+    imagePath: '/src/assets/images/materials_mixes_paint_1796395682086.webp',
   },
   {
     id: 'coatings',
@@ -72,7 +72,7 @@ export const MATERIAL_CATEGORIES: MaterialCategoryMeta[] = [
     label: 'Крепёж и метизы (гвозди, саморезы, анкеры)',
     shortLabel: 'Крепёж и гвозди',
     description: 'Гладкие, ершёные и финишные гвозди; саморезы по дереву, металлу и ГКЛ; дюбели и анкеры под разные стены.',
-    imagePath: '/src/assets/images/materials_fasteners_kit_1796395682524.jpg',
+    imagePath: '/src/assets/images/materials_fasteners_kit_1796395682524.webp',
   },
 ];
 

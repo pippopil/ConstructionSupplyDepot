@@ -7,16 +7,21 @@ import {
   Check,
   Calculator,
   FileText,
+  FileSpreadsheet,
   FileDown,
   Loader2,
   MapPin,
+  Search,
 } from 'lucide-react';
 import type { ConstructionSite, SavedEstimateBlock } from '../types/estimate';
 import {
   aggregateEstimateLines,
   buildEstimateFilename,
   downloadTextFile,
+  filterEstimateBlocks,
+  formatEstimateAsCsv,
   formatEstimateAsText,
+  getEstimateCategories,
 } from '../utils/estimateExport';
 import { exportEstimateToPdf } from '../utils/estimatePdf';
 
@@ -47,17 +52,43 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [downloadedTxt, setDownloadedTxt] = useState(false);
+  const [downloadedCsv, setDownloadedCsv] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [downloadedPdf, setDownloadedPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<string>('');
   const [attachedNotice, setAttachedNotice] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('Все');
 
   if (!isOpen) return null;
 
+  const categories = getEstimateCategories(items);
+  const activeCategory =
+    selectedCategory === 'Все' || categories.some((c) => c.label === selectedCategory)
+      ? selectedCategory
+      : 'Все';
+  const hasActiveFilter = searchQuery.trim().length > 0 || activeCategory !== 'Все';
+  const filteredItems = filterEstimateBlocks(items, searchQuery, activeCategory);
   const totalLineItemsCount = items.reduce((acc, block) => acc + block.lines.length, 0);
-  const aggregatedLines = aggregateEstimateLines(items);
+  const filteredLineItemsCount = filteredItems.reduce((acc, block) => acc + block.lines.length, 0);
+  const aggregatedLines = aggregateEstimateLines(filteredItems);
   const targetSiteId = selectedSiteId || sites[0]?.id || '';
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setSelectedCategory('Все');
+  };
+
+  const handleRemoveBlock = (block: SavedEstimateBlock) => {
+    if (
+      selectedCategory === block.objectTypeLabel &&
+      items.filter((item) => item.objectTypeLabel === block.objectTypeLabel).length <= 1
+    ) {
+      setSelectedCategory('Все');
+    }
+    onRemoveItem(block.id);
+  };
 
   const handleCopyText = async () => {
     const text = formatEstimateAsText(items);
@@ -76,6 +107,14 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
     downloadTextFile(filename, text);
     setDownloadedTxt(true);
     setTimeout(() => setDownloadedTxt(false), 2000);
+  };
+
+  const handleDownloadCsv = () => {
+    const csv = formatEstimateAsCsv(items);
+    const filename = buildEstimateFilename('smeta-stroybaza', 'csv');
+    downloadTextFile(filename, csv, 'text/csv;charset=utf-8');
+    setDownloadedCsv(true);
+    setTimeout(() => setDownloadedCsv(false), 2000);
   };
 
   const handleDownloadPdf = async () => {
@@ -111,11 +150,13 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
       aria-label="Смета материалов проекта"
     >
       <div className="w-full max-w-xl bg-white h-full border-l border-slate-200 flex flex-col pt-[max(env(safe-area-inset-top),var(--safe-area-inset-top,0px))] pb-[max(env(safe-area-inset-bottom),var(--safe-area-inset-bottom,0px))]">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900">Смета материалов</h2>
             <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-              Объектов: {items.length} · Позиций материалов: {totalLineItemsCount}
+              {hasActiveFilter
+                ? `Показано: ${filteredItems.length} из ${items.length} · Позиций: ${filteredLineItemsCount} из ${totalLineItemsCount}`
+                : `Объектов: ${items.length} · Позиций материалов: ${totalLineItemsCount}`}
             </p>
           </div>
           <button
@@ -128,7 +169,72 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        {items.length > 0 && (
+          <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/70 space-y-2.5">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                data-testid="estimate-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Поиск по материалу, участку или размеру..."
+                aria-label="Поиск по смете"
+                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#C2410C]/30 focus:border-[#C2410C]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Очистить поиск"
+                  className="p-1 rounded text-slate-400 hover:text-slate-700 absolute right-2 top-1/2 -translate-y-1/2"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div
+              role="group"
+              aria-label="Фильтр по категориям"
+              data-testid="estimate-category-filters"
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={activeCategory === 'Все'}
+                onClick={() => setSelectedCategory('Все')}
+                className={`px-2 sm:px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${
+                  activeCategory === 'Все'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Все ({items.length})
+              </button>
+              {categories.map((cat) => {
+                const isSelected = activeCategory === cat.label;
+                return (
+                  <button
+                    key={cat.label}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedCategory(cat.label)}
+                    className={`px-2 sm:px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${
+                      isSelected
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {cat.label} ({cat.count})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
           {items.length === 0 ? (
             <div className="border border-dashed border-slate-300 rounded-lg p-8 text-center space-y-4">
               <div className="w-11 h-11 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center mx-auto">
@@ -209,10 +315,10 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
               </div>
 
               {/* Consolidated Totals when multiple sections exist */}
-              {items.length > 1 && aggregatedLines.length > 0 && (
+              {filteredItems.length > 1 && aggregatedLines.length > 0 && (
                 <div className="border border-slate-200 rounded-lg overflow-hidden">
                   <div className="px-4 py-2.5 bg-slate-900 text-white text-xs font-semibold flex items-center justify-between">
-                    <span>Сводный итог к закупке</span>
+                    <span>{hasActiveFilter ? 'Сводный итог (отфильтровано)' : 'Сводный итог к закупке'}</span>
                     <span className="font-mono tabular-nums text-slate-300">
                       {aggregatedLines.length} поз.
                     </span>
@@ -230,107 +336,148 @@ export const EstimateDrawer: React.FC<EstimateDrawerProps> = ({
                 </div>
               )}
 
-              {/* Individual Blocks */}
-              {items.map((block) => (
-                <div key={block.id} className="border border-slate-200 rounded-lg overflow-hidden">
-                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900">{block.title}</h3>
-                      <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
-                        <span>{block.objectTypeLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">{block.dimensionsSummary}</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveItem(block.id)}
-                      aria-label={`Удалить «${block.title}» из сметы`}
-                      className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="divide-y divide-slate-100">
-                    {block.lines.map((line, i) => (
-                      <div key={i} className="px-4 py-2.5 flex items-baseline justify-between gap-4 text-sm">
-                        <div className="min-w-0">
-                          <div className="text-slate-800 font-medium">{line.name}</div>
-                          {line.note && <div className="text-xs text-slate-500">{line.note}</div>}
-                        </div>
-                        <div className="font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap shrink-0">
-                          {line.quantity} {line.unit}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+              {/* Empty Filter State */}
+              {filteredItems.length === 0 ? (
+                <div
+                  data-testid="estimate-filter-empty"
+                  className="border border-dashed border-slate-300 rounded-lg p-6 text-center space-y-3"
+                >
+                  <p className="text-sm font-medium text-slate-800">
+                    По вашему запросу ничего не найдено
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Измените поисковую фразу или выберите другую категорию.
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="estimate-filter-reset"
+                    onClick={handleResetFilters}
+                    className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors"
+                  >
+                    Сбросить фильтры
+                  </button>
                 </div>
-              ))}
+              ) : (
+                /* Individual Blocks */
+                filteredItems.map((block) => (
+                  <div key={block.id} className="border border-slate-200 rounded-lg overflow-hidden">
+                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">{block.title}</h3>
+                        <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span>{block.objectTypeLabel}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">{block.dimensionsSummary}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveBlock(block)}
+                        aria-label={`Удалить «${block.title}» из сметы`}
+                        className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="divide-y divide-slate-100">
+                      {block.lines.map((line, i) => (
+                        <div key={i} className="px-4 py-2.5 flex items-baseline justify-between gap-4 text-sm">
+                          <div className="min-w-0">
+                            <div className="text-slate-800 font-medium">{line.name}</div>
+                            {line.note && <div className="text-xs text-slate-500">{line.note}</div>}
+                          </div>
+                          <div className="font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap shrink-0">
+                            {line.quantity} {line.unit}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
             </>
           )}
         </div>
 
         {items.length > 0 && (
-          <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 space-y-2.5">
+          <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 space-y-2.5">
             {pdfError && (
               <div role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-1.5">
                 {pdfError}
               </div>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={onClearAll}
-                className="px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                onClick={() => {
+                  handleResetFilters();
+                  onClearAll();
+                }}
+                className="px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 rounded-lg transition-colors whitespace-nowrap"
               >
                 Очистить
               </button>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={handleCopyText}
-                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 >
                   {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                   {copied ? 'Скопировано' : 'Копировать'}
                 </button>
                 <button
                   type="button"
-                  onClick={handleDownloadTxt}
-                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  {downloadedTxt ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <FileText className="w-3.5 h-3.5" />
-                  )}
-                  {downloadedTxt ? 'Файл скачан' : 'Скачать .txt'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadPdf}
-                  disabled={generatingPdf}
-                  className="px-3.5 py-2 text-xs font-semibold text-white bg-[#C2410C] hover:bg-[#9A3412] disabled:opacity-60 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  {generatingPdf ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : downloadedPdf ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <FileDown className="w-3.5 h-3.5" />
-                  )}
-                  {generatingPdf ? 'Готовим PDF...' : downloadedPdf ? 'PDF скачан' : 'Скачать PDF'}
-                </button>
-                <button
-                  type="button"
                   onClick={onPrintEstimate}
-                  className="px-3 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   Печать
                 </button>
               </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadTxt}
+                className="px-2.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {downloadedTxt ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                )}
+                {downloadedTxt ? 'Скачан' : 'Скачать .txt'}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-export-csv"
+                onClick={handleDownloadCsv}
+                className="px-2.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {downloadedCsv ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                )}
+                {downloadedCsv ? 'CSV скачан' : 'Скачать .csv'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={generatingPdf}
+                className="px-2.5 py-2 text-xs font-semibold text-white bg-[#C2410C] hover:bg-[#9A3412] disabled:opacity-60 rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {generatingPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : downloadedPdf ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5 shrink-0" />
+                )}
+                {generatingPdf ? 'Готовим...' : downloadedPdf ? 'PDF скачан' : 'Скачать PDF'}
+              </button>
             </div>
           </div>
         )}

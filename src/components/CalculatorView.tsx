@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, Suspense, lazy } from 'react';
 import { Plus, Check, RotateCcw, ArrowLeftRight, Scan, Wind, ShieldCheck, AlertTriangle } from 'lucide-react';
 import {
   MASONRY_UNITS,
@@ -43,8 +43,12 @@ import {
 } from '../utils/calculators';
 import { BlueprintDiagram, type CalculatorTabId } from './BlueprintDiagram';
 import { UnitConverterPanel } from './UnitConverterPanel';
-import { PhotoWallMeasurePanel, type AppliedWallDimensions } from './PhotoWallMeasurePanel';
+import type { AppliedWallDimensions } from './PhotoWallMeasurePanel';
 import type { SavedEstimateBlock } from '../types/estimate';
+
+const PhotoWallMeasurePanel = lazy(() =>
+  import('./PhotoWallMeasurePanel').then((m) => ({ default: m.PhotoWallMeasurePanel }))
+);
 
 interface CalculatorViewProps {
   initialTab?: CalculatorTabId;
@@ -816,11 +820,19 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       </div>
 
       {showPhotoMeasure && (
-        <PhotoWallMeasurePanel
-          activeTab={activeTab}
-          onClose={() => setShowPhotoMeasure(false)}
-          onApplyDimensions={handleApplyPhotoDimensions}
-        />
+        <Suspense
+          fallback={
+            <div className="bg-white border border-slate-200 rounded-lg p-6 text-center text-sm text-slate-500">
+              Загрузка фото-рулетки…
+            </div>
+          }
+        >
+          <PhotoWallMeasurePanel
+            activeTab={activeTab}
+            onClose={() => setShowPhotoMeasure(false)}
+            onApplyDimensions={handleApplyPhotoDimensions}
+          />
+        </Suspense>
       )}
 
       {/* Category switcher */}

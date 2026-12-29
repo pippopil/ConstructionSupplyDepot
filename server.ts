@@ -13,7 +13,7 @@ import {
   executeWithRetryAndFallback,
   normalizeCacheQuery,
   validateTextPrompt,
-} from './src/utils/serverGuards';
+} from './server/serverGuards';
 import { reconcileAnalyzedAreaM2 } from './src/utils/houseGeometry';
 import { reconcileAnalyzedBudget } from './src/utils/houseProjectPricing';
 
